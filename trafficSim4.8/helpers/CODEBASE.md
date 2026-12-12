@@ -1,8 +1,10 @@
-# trafficSim 4.6 — Codebase Guide
+# trafficSim 4.8 — Codebase Guide
 
 Deep reference for the Canvas 2D traffic simulator. Changelog detail lives in [`updates.md`](./updates.md); this file explains **how the pieces fit together** and where to look when changing behavior.
 
-**Version lineage:** 4.3.x → 4.6.x (Canvas rewrite, FF panel, jam-escape LC, build grade toggles, parking claims/roam, junction stop/yield/ROW, batch FF, stop-sign polish, curb-ahead parking hunt, don’t-block-the-box).
+**Quick locate:** [`FILEMAP.md`](./FILEMAP.md) — keyword → file (prefer that before opening large files).
+
+**Version lineage:** 4.3.x → 4.6.x → 4.8 (Canvas rewrite, FF panel, jam-escape LC, build grade toggles, parking claims/roam, junction stop/yield/ROW, batch FF, stop-sign polish, curb-ahead parking hunt, don’t-block-the-box; modular map/traffic scripts).
 
 ---
 
@@ -10,13 +12,18 @@ Deep reference for the Canvas 2D traffic simulator. Changelog detail lives in [`
 
 | Path | ~Lines | Owns |
 |------|--------|------|
-| `index4_8.html` | ~8000 | Sim shell + inline world logic; chrome from mock-ui (`ui.css` + `ui-bridge.js`) |
+| `index4_8.html` | ~8.3k | Markup + **inline** world logic (geometry, build, paint, junctions, merge, ref overlay); shrinking as modules are extracted |
 | `ui.css` / `sim-shell.css` / `ui-bridge.js` / `icons.js` | — | Analog chrome layout, board/overlay CSS, tool/strip/menu bridge, SVG sprite |
-| `engine.js` | ~11500 | ALLIE routing graph, cars, AI constraints, parking motion, spawners, `tick`/`stepSim`, FF, debug overlays |
+| `js/maps/map-store.js` | ~590 | Map serialize / save / load / export / import / blank; approach + signal restore |
+| `js/maps/traffic-state-ui.js` | ~230 | Traffic-state panel, load screen, Apply parking |
+| `js/boot.js` | ~40 | Post-load init: map list, overlays, prefs, auto-load last map, resize |
+| `engine.js` | ~12k | ALLIE routing graph, cars, AI constraints, parking motion, spawners, `tick`/`stepSim`, FF, debug overlays |
 | `lanes.js` | ~700 | MUTCD road skins (pavement + yellow/white markings, approach limit lines, 2-leg curve/taper paint); Realistic/Debug view-bar toggle |
 | `items.js` | ~1700 | Parallel curb parking authoring + serialize; monkey-patches map save/load |
 | `units.js` | ~820 | Zoning polygons; monkey-patches map save/load |
 | `signals.js` | ~1010 | Signal heads, phase rings, `movementDisplay`, canvas draw + hit-test, signal panel |
+| `paths.js` | — | Path / lane-graph edit helpers |
+| `helpers/FILEMAP.md` | — | Short “where is X?” for agents |
 | `helpers/updates.md` | — | Feature changelog (source of “why”) |
 | `helpers/CODEBASE.md` | — | This guide |
 | `signs/` | PNGs | `stop`, `yield`, `oneway`, `parking`, `turn/{straight,left,right,left_straight,right_straight,no-uturn}` |
@@ -27,13 +34,18 @@ Ignore: `Untitled.html` (scratch), root `yield.png` (likely leftover duplicate o
 
 At the bottom of `index4_8.html`:
 
-1. Large inline `<script>` — geometry, modes, `renderFrame`, maps
-2. `signals.js`
-3. `engine.js` — starts `requestAnimationFrame(tick)` at end of file
-4. `lanes.js` — monkey-patches segment/junction canvas paint; injects view-bar skin toggle
-5. `units.js` → `initUnitsZoning()`
-6. `items.js` → `initParkingItems()`
-7. Trailing inline — traffic-state store, `tryAutoLoadLastMap()`, `resizeSimCanvas()`
+1. Large inline `<script>` — geometry, modes, `renderFrame`, junctions, merge, ref overlay
+2. `icons.js`
+3. `signals.js`
+4. `engine.js` — starts `requestAnimationFrame(tick)` at end of file
+5. `js/maps/map-store.js` — **must** load before units/items (monkey-patch targets)
+6. `lanes.js` — monkey-patches segment/junction canvas paint; injects view-bar skin toggle
+7. `units.js` → `initUnitsZoning()`
+8. `items.js` → `initParkingItems()`
+9. `paths.js`
+10. `ui-bridge.js`
+11. `js/maps/traffic-state-ui.js`
+12. `js/boot.js` — `tryAutoLoadLastMap()`, `resizeSimCanvas()`, UI sync
 
 No bundler / ES modules. Everything shares **window globals**: `segments`, `nodes`, `view`, `canvas`/`ctx`, `cars`, `parkingBays`, `zones`, `allieAtoms`, signal helpers, etc.
 

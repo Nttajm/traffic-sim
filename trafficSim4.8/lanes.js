@@ -347,7 +347,7 @@
     const seg = findSegById(segId);
     // Plan: Section E paints the full ramp from the stored quadratic — never
     // mid-block chord rectangles (those cause jagged overlapping beds).
-    if (seg && seg.merge && seg.merge.role === 'ramp') return;
+    if (seg && seg.merge && (seg.merge.role === 'ramp' || seg.merge.graphOnly)) return;
 
     let specs;
     if (seg && typeof getLaneSpecsFor === 'function') {
@@ -1535,9 +1535,26 @@
     c.restore();
   }
 
+  // Zipper merges: gore/ribbon are painted from ramp.mg at G — not from a
+  // 3-leg T into the through centerline. Legacy nose joins still work via mj.
+  function eachMergeEntrance(cb) {
+    if (typeof segments === 'undefined' || !segments) return;
+    const seen = new Set();
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      if (!seg.merge || seg.merge.role !== 'ramp' || seg.merge.nose) continue;
+      const gid = seg.merge.gid || ('r' + seg.id);
+      if (seen.has(gid)) continue;
+      seen.add(gid);
+      const mg = mergeMg(seg.merge);
+      if (!mg) continue;
+      cb(seg, seg.merge, mg);
+    }
+  }
+
   function drawMergeJunctionsCanvas(c) {
     if (!roadSkinRealistic) return;
-    if (typeof nodes === 'undefined' || !nodes || typeof getMergeJunction !== 'function') return;
+    if (typeof segments === 'undefined' || !segments) return;
     const lod = typeof getRoadLodLevel === 'function'
       ? getRoadLodLevel(typeof view !== 'undefined' ? view.scale : 1)
       : 2;
@@ -1548,106 +1565,103 @@
     const roadAlpha = (typeof ROAD_LANE_OPACITY === 'number') ? ROAD_LANE_OPACITY : 1;
     const half = laneOffset() * 0.5;
 
-    nodes.forEach((nd, nodeKey) => {
-      if (!nd.segments || nd.segments.length !== 3) return;
-      const mj = getMergeJunction(nodeKey);
-      if (!mj) return;
-      const parts = String(nodeKey).split(',');
-      const nodeX = Number(parts[0]), nodeY = Number(parts[1]);
-      if (typeof pointInView === 'function' && !pointInView(nodeX, nodeY, vp, 60)) return;
-
-      const meta = mj.ramp.merge;
-      const mg = mergeMg(meta);
-      if (!mg) return;
-      const rampPts = sampleMergeRampCurve(meta, 48);
-      if (rampPts.length < 2) return;
-
-      const dirs = computeNodeDirections(nd, nodeX, nodeY);
-      const upInfo = dirs.map(d => directionEdgeInfo(d)).find(i => i && i.dir.segment === mj.up);
-      const acInfo = dirs.map(d => directionEdgeInfo(d)).find(i => i && i.dir.segment === mj.accel);
-      const O = { x: mg.P.x + mg.u.x * mg.edge, y: mg.P.y + mg.u.y * mg.edge };
+    eachMergeEntrance((rampSeg, meta, mg) => {
       const G = mg.G || {
         x: mg.P.x + mg.u.x * (mg.edge + half),
         y: mg.P.y + mg.u.y * (mg.edge + half)
       };
-      const u = mg.u;
-      const D = mg.D || { x: 0, y: 0 };
+      if (typeof pointInView === 'function' && !pointInView(G.x, G.y, vp, 80)) return;
 
-      // Path-normal ribbon (demo rib); tip normals blend to u. Never fill past O.
-      // Per-sample side sign — mid-path flip inverts once nrm blends onto u.
-      const outer = [], inner = [];
+      const rampPts = sampleMergeRampCurve(meta, 48);
+      if (rampPts.length < 2) return;
+
+      const O = { x: mg.P.x + mg.u.x * mg.edge, y: mg.P.y + mg.u.y * mg.edge };
+      const u = mg.u;
+      const side = meta.side || 'right';
+
+      // One-way ribbon stops where its inner edge meets the main road.
+      // The accel lane is already painted past that — don't keep drawing the ramp.
+      let cut = rampPts.length;
       for (let i = 0; i < rampPts.length; i++) {
-        const p = rampPts[i];
-        const sides = mergeRibbonSides(p, u, half, 0.78);
-        const out = clampOutsideEdge(sides.outer, O, u);
-        const inn = clampOutsideEdge(sides.inner, O, u);
-        outer.push(out);
-        inner.push(inn);
+        const probe = mergeRibbonSides(rampPts[i], u, half, 0.78);
+        const g = (probe.inner.x - O.x) * u.x + (probe.inner.y - O.y) * u.y;
+        if (g <= half * 0.2) { cut = Math.max(2, i); break; }
       }
-      const gOuter = { x: G.x + u.x * half, y: G.y + u.y * half };
-      // Soft nose between outer tip and O (no hard gOuter→O spoke / sharp V)
-      const noseCtrl = {
-        x: (gOuter.x + O.x) * 0.5 + D.x * (half * 0.35),
-        y: (gOuter.y + O.y) * 0.5 + D.y * (half * 0.35)
-      };
+      const drawn = rampPts.slice(0, cut);
+
+      const outer = [], inner = [];
+      for (let i = 0; i < drawn.length; i++) {
+        const sides = mergeRibbonSides(drawn[i], u, half, 0.78);
+        outer.push(clampOutsideEdge(sides.outer, O, u));
+        inner.push(clampOutsideEdge(sides.inner, O, u));
+      }
 
       c.save();
       c.globalAlpha = Math.min(1, roadAlpha);
       c.fillStyle = pal.asphalt;
 
-      // Continuous region: ramp ribbon → quadratic nose → inner (smooth triangle)
       c.beginPath();
       c.moveTo(outer[0].x, outer[0].y);
       for (let i = 1; i < outer.length; i++) c.lineTo(outer[i].x, outer[i].y);
-      c.quadraticCurveTo(noseCtrl.x, noseCtrl.y, O.x, O.y);
       for (let i = inner.length - 1; i >= 0; i--) c.lineTo(inner[i].x, inner[i].y);
       c.closePath();
       c.fill();
 
-      // Minimal up↔accel bed fill for zero-stub gap (no far-edge stroke seam)
-      if (upInfo && acInfo) {
-        const sideProj = (p) => (p.x - nodeX) * u.x + (p.y - nodeY) * u.y;
-        const pairBeds = (info) => {
-          const a = info.bedA, b = info.bedB;
-          return sideProj(a) <= sideProj(b) ? { near: a, far: b } : { near: b, far: a };
-        };
-        const upB = pairBeds(upInfo);
-        const acB = pairBeds(acInfo);
-        c.beginPath();
-        c.moveTo(upB.near.x, upB.near.y);
-        c.lineTo(upB.far.x, upB.far.y);
-        c.lineTo(acB.far.x, acB.far.y);
-        c.lineTo(acB.near.x, acB.near.y);
-        c.closePath();
-        c.fill();
+      // Legacy nose join: fill up↔widened-accel gap at the 3-leg gore node
+      if (typeof nodes !== 'undefined' && nodes && typeof getMergeJunction === 'function') {
+        const joinKey = (typeof getNodeKey === 'function')
+          ? getNodeKey(mg.P.x, mg.P.y)
+          : (mg.P.x + ',' + mg.P.y);
+        const mj = getMergeJunction(joinKey);
+        if (mj && mj.kind !== 'taper' && mj.up && mj.accel) {
+          const nd = nodes.get(joinKey);
+          if (nd) {
+            const parts = String(joinKey).split(',');
+            const nodeX = Number(parts[0]), nodeY = Number(parts[1]);
+            const dirs = computeNodeDirections(nd, nodeX, nodeY);
+            const upInfo = dirs.map(d => directionEdgeInfo(d)).find(i => i && i.dir.segment === mj.up);
+            const acInfo = dirs.map(d => directionEdgeInfo(d)).find(i => i && i.dir.segment === mj.accel);
+            if (upInfo && acInfo) {
+              const sideProj = (p) => (p.x - nodeX) * u.x + (p.y - nodeY) * u.y;
+              const pairBeds = (info) => {
+                const a = info.bedA, b = info.bedB;
+                return sideProj(a) <= sideProj(b) ? { near: a, far: b } : { near: b, far: a };
+              };
+              const upB = pairBeds(upInfo);
+              const acB = pairBeds(acInfo);
+              c.beginPath();
+              c.moveTo(upB.near.x, upB.near.y);
+              c.lineTo(upB.far.x, upB.far.y);
+              c.lineTo(acB.far.x, acB.far.y);
+              c.lineTo(acB.near.x, acB.near.y);
+              c.closePath();
+              c.fill();
+            }
+          }
+        }
       }
 
-      // Ramp edge lines (Section A skipped for ramp chords)
       if (lod >= 1) {
         c.globalAlpha = Math.min(1, roadAlpha * 0.92);
         c.lineCap = 'round';
         c.lineJoin = 'round';
         c.lineWidth = SKIN.edgeW;
-        // One-way: yellow driver-left, white driver-right of travel toward G
-        const leftSide = mj.side === 'right' ? inner : outer;
-        const rightSide = mj.side === 'right' ? outer : inner;
+        const leftSide = side === 'right' ? inner : outer;
+        const rightSide = side === 'right' ? outer : inner;
         c.strokeStyle = pal.yellow;
         c.beginPath();
         c.moveTo(leftSide[0].x, leftSide[0].y);
         for (let i = 1; i < leftSide.length; i++) c.lineTo(leftSide[i].x, leftSide[i].y);
-        // Yellow eases into the lane center at G (not across the gore spoke)
-        c.lineTo(G.x, G.y);
         c.stroke();
         c.strokeStyle = pal.white;
         c.beginPath();
         c.moveTo(rightSide[0].x, rightSide[0].y);
         for (let i = 1; i < rightSide.length; i++) c.lineTo(rightSide[i].x, rightSide[i].y);
-        c.quadraticCurveTo(noseCtrl.x, noseCtrl.y, O.x, O.y);
         c.stroke();
       }
       c.restore();
 
-      drawMergeGore(c, mj);
+      drawMergeGore(c, { ramp: rampSeg });
     });
   }
 
