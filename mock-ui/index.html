@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Traffic Sim — UI mock</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <div class="field" aria-hidden="true"></div>
+  <div class="tip" id="tip" hidden></div>
+
+  <!-- ============================ LAYERS BAR ============================ -->
+  <header class="layerbar" role="banner" aria-label="Layers">
+    <div class="layer-row" role="toolbar">
+      <button type="button" class="tog on" data-tip="Lane graph" aria-pressed="true">
+        <svg class="ico"><use href="#i-graph"/></svg>
+      </button>
+      <button type="button" class="tog" data-tip="Traffic lights" aria-pressed="false">
+        <img class="sign" src="icons/traffic-light.png" alt="">
+      </button>
+      <button type="button" class="tog" data-tip="Junction editor" aria-pressed="false">
+        <img class="sign" src="signs/stop.png" alt="">
+      </button>
+      <button type="button" class="tog" data-tip="Path edit" aria-pressed="false">
+        <svg class="ico"><use href="#i-paths"/></svg>
+      </button>
+      <button type="button" class="tog" data-tip="Auto signs" aria-pressed="false">
+        <img class="sign" src="signs/yield.png" alt="">
+      </button>
+      <button type="button" class="tog" data-tip="Congestion" aria-pressed="false">
+        <svg class="ico"><use href="#i-congestion"/></svg>
+      </button>
+      <span class="tb-gap" aria-hidden="true"></span>
+      <button type="button" class="tog" data-tip="U-turns" aria-pressed="false">
+        <img class="sign" src="signs/turn/no-uturn.png" alt="">
+      </button>
+      <button type="button" class="tog on" data-tip="Common sense" aria-pressed="true">
+        <svg class="ico"><use href="#i-check"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Mode chips -->
+  <div id="mode-chips">
+    <div id="drive-hud" class="mode-chip" hidden>
+      <span class="chip-dot"></span>
+      <span class="chip-title">DRIVE</span>
+      <span class="chip-meta" id="drive-hud-meta">Click a road to set the pickup point</span>
+    </div>
+    <div id="zone-hud" class="mode-chip" hidden>
+      <span class="chip-dot warn"></span>
+      <span class="chip-title">ZONE</span>
+      <span class="chip-meta">Residential · paint parcels</span>
+    </div>
+    <div id="parking-hud" class="mode-chip" hidden>
+      <span class="chip-dot park"></span>
+      <span class="chip-title">PARKING</span>
+      <span class="chip-meta">Click curb to place stalls</span>
+    </div>
+  </div>
+
+  <div id="drive-toast" hidden>Route cleared · spawners still running</div>
+
+  <!-- ============================ CONTEXT STRIP ============================ -->
+  <div class="strip" id="strip" hidden>
+    <div class="strip-pane" data-pane="build" hidden>
+      <div class="roads" role="group" aria-label="Road type">
+        <button type="button" class="road sel-ring active" data-preset="1way" data-tip="One-way lane">
+          <span class="road-cap">1 WAY</span>
+          <span class="road-art" aria-hidden="true">
+            <i class="curb"></i><i class="walk"></i>
+            <i class="asphalt w22"><b class="arrow"></b></i>
+            <i class="walk"></i><i class="curb"></i>
+          </span>
+        </button>
+        <button type="button" class="road sel-ring" data-preset="2lane" data-tip="Two-way road">
+          <span class="road-cap">2 LANE</span>
+          <span class="road-art" aria-hidden="true">
+            <i class="curb"></i><i class="walk"></i>
+            <i class="asphalt w16"><b class="arrow flip"></b></i>
+            <i class="yellow"></i>
+            <i class="asphalt w16"><b class="arrow"></b></i>
+            <i class="walk"></i><i class="curb"></i>
+          </span>
+        </button>
+        <button type="button" class="road sel-ring" data-preset="4lane" data-tip="Four-lane avenue">
+          <span class="road-cap">4 LANE</span>
+          <span class="road-art" aria-hidden="true">
+            <i class="curb"></i><i class="walk"></i>
+            <i class="asphalt w12"><b class="arrow flip"></b></i>
+            <i class="dash"></i>
+            <i class="asphalt w12"><b class="arrow flip"></b></i>
+            <i class="median"></i>
+            <i class="asphalt w12"><b class="arrow"></b></i>
+            <i class="dash"></i>
+            <i class="asphalt w12"><b class="arrow"></b></i>
+            <i class="walk"></i><i class="curb"></i>
+          </span>
+        </button>
+        <button type="button" class="road sel-ring" data-preset="custom" data-tip="Custom profile">
+          <span class="road-cap">CUSTOM</span>
+          <span class="road-art" aria-hidden="true">
+            <i class="curb"></i><i class="walk"></i>
+            <i class="asphalt enter w14"><b class="arrow flip"></b></i>
+            <i class="yellow"></i>
+            <i class="asphalt exit w14"><b class="arrow"></b></i>
+            <i class="asphalt exit w14"><b class="arrow"></b></i>
+            <i class="walk"></i><i class="curb"></i>
+          </span>
+        </button>
+      </div>
+      <div class="custom-step" id="custom-step" hidden>
+        <span class="road-art custom-preview" id="custom-preview" aria-hidden="true">
+          <i class="curb"></i><i class="walk"></i>
+          <i class="asphalt enter w14"><b class="arrow flip"></b></i>
+          <i class="yellow"></i>
+          <i class="asphalt exit w14"><b class="arrow"></b></i>
+          <i class="asphalt exit w14"><b class="arrow"></b></i>
+          <i class="walk"></i><i class="curb"></i>
+        </span>
+        <span class="step-lab enter">IN</span>
+        <button type="button" class="step" data-dir="in" data-d="-1">−</button>
+        <span class="step-n" id="adv-in">1</span>
+        <button type="button" class="step" data-dir="in" data-d="1">+</button>
+        <span class="step-lab exit">OUT</span>
+        <button type="button" class="step" data-dir="out" data-d="-1">−</button>
+        <span class="step-n" id="adv-out">2</span>
+        <button type="button" class="step" data-dir="out" data-d="1">+</button>
+      </div>
+      <span class="strip-sep"></span>
+      <div class="opts">
+        <button type="button" class="opt on" id="opt-parking" data-tip="Parking with roads" aria-pressed="true">
+          <img src="signs/parking.png" alt="">
+        </button>
+        <button type="button" class="opt on" id="opt-junction" data-tip="Auto junctions" aria-pressed="true">
+          <img src="signs/intersection.png" alt="">
+        </button>
+        <button type="button" class="opt" id="opt-grade" data-tip="Crossing: above" aria-pressed="false">
+          <svg class="ico"><use href="#i-grade"/></svg>
+        </button>
+      </div>
+      <div class="scope" id="upgrade-scope" hidden>
+        <span class="strip-sep"></span>
+        <button type="button" class="scope-btn sel-ring on" data-scope="brush" data-tip="Brush">
+          <svg class="ico"><use href="#i-brush"/></svg>
+        </button>
+        <button type="button" class="scope-btn sel-ring" data-scope="whole" data-tip="Whole road">
+          <svg class="ico"><use href="#i-whole"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="strip-pane" data-pane="delete" hidden>
+      <span class="strip-label">Scope</span>
+      <button type="button" class="scope-btn sel-ring on" data-scope="brush" data-tip="Brush">
+        <svg class="ico"><use href="#i-brush"/></svg>
+      </button>
+      <button type="button" class="scope-btn sel-ring" data-scope="whole" data-tip="Whole road">
+        <svg class="ico"><use href="#i-whole"/></svg>
+      </button>
+    </div>
+
+    <div class="strip-pane" data-pane="parking" hidden>
+      <button type="button" class="opt sel-ring on" data-park="parallel" data-tip="Parallel" aria-pressed="true">
+        <img src="signs/parking.png" alt="">
+      </button>
+      <button type="button" class="opt sel-ring" data-park="none" data-tip="No parking" aria-pressed="false">
+        <img src="signs/no-parking.png" alt="">
+      </button>
+    </div>
+  </div>
+
+  <!-- ============================ DRIVE DOCK ============================ -->
+  <aside id="drive-dock" hidden aria-label="Allie drive engine">
+    <header class="dock-head">
+      <h2 class="dock-title">Allie</h2>
+      <span class="dock-count" id="dock-drive-active"><b id="dock-car-count">24</b> cars</span>
+      <button type="button" class="dock-pause" id="dock-sim-pause" aria-pressed="false">Pause</button>
+    </header>
+
+    <div class="dock-tabs" role="tablist">
+      <button type="button" class="dock-tab on" role="tab" aria-selected="true" data-dock-tab="spawn">Spawn</button>
+      <button type="button" class="dock-tab" role="tab" aria-selected="false" data-dock-tab="traffic">Traffic</button>
+      <button type="button" class="dock-tab" role="tab" aria-selected="false" data-dock-tab="clear">Clear</button>
+    </div>
+
+    <div class="dock-pane" data-dock-pane="spawn">
+      <div class="dock-actions">
+        <button type="button" class="act" id="btn-spawner-place" aria-pressed="false">
+          <svg class="ico" aria-hidden="true"><use href="#i-spawn"/></svg>
+          Spawner
+        </button>
+        <button type="button" class="act" id="btn-ab-spawner" aria-pressed="false">
+          <svg class="ico" aria-hidden="true"><use href="#i-ab"/></svg>
+          A → B
+        </button>
+      </div>
+      <div class="spawn-fields">
+        <label>Every (s)
+          <input type="number" id="spawner-interval" min="0.5" step="0.5" value="3">
+        </label>
+        <label>For (s)
+          <input type="number" id="spawner-duration" min="1" value="60" disabled>
+        </label>
+      </div>
+      <label class="check-row">
+        <input type="checkbox" id="spawner-indefinite" checked>
+        <span>Keep going</span>
+      </label>
+      <div class="spawner-list" id="spawner-list">
+        <div class="spawner-card">
+          <button type="button" class="sp-row" aria-expanded="false" aria-haspopup="true">
+            <span class="sp-title">North approach</span>
+            <span class="sp-state">Running</span>
+          </button>
+          <div class="sp-menu" hidden>
+            <span class="sp-meta">Every 3s</span>
+            <button type="button" class="sp-btn" data-spawner-pause>Pause</button>
+            <button type="button" class="sp-btn quiet" data-spawner-remove>Remove</button>
+          </div>
+        </div>
+        <div class="spawner-card">
+          <button type="button" class="sp-row" aria-expanded="false" aria-haspopup="true">
+            <span class="sp-title">Downtown → Highway</span>
+            <span class="sp-state">Running</span>
+          </button>
+          <div class="sp-menu" hidden>
+            <span class="sp-meta">A → B</span>
+            <button type="button" class="sp-btn" data-spawner-pause>Pause</button>
+            <button type="button" class="sp-btn quiet" data-spawner-remove>Remove</button>
+          </div>
+        </div>
+      </div>
+      <p class="spawner-empty" id="spawner-empty" hidden>No spawners</p>
+      <button type="button" class="dock-btn" id="btn-spawners-pause">Pause all</button>
+    </div>
+
+    <div class="dock-pane" data-dock-pane="traffic" hidden>
+      <div class="set-row"><span>Signals</span><button type="button" class="chip switch on" aria-pressed="true">On</button></div>
+      <div class="set-row"><span>Light visibility</span><button type="button" class="chip cycle" aria-pressed="false">Off</button></div>
+      <div class="set-row"><span>Parking</span><button type="button" class="chip switch on" aria-pressed="true">On</button></div>
+      <div class="set-row"><span>Junction lane changes</span><button type="button" class="chip switch" aria-pressed="false">Off</button></div>
+      <div class="set-row"><span>Sensor rings</span><button type="button" class="chip switch" aria-pressed="false">Off</button></div>
+      <div class="set-row"><span>Lane-change zones</span><button type="button" class="chip switch" aria-pressed="false">Off</button></div>
+      <div class="set-row"><span>Skip draw</span><button type="button" class="chip switch" aria-pressed="false">Off</button></div>
+    </div>
+
+    <div class="dock-pane" data-dock-pane="clear" hidden>
+      <button type="button" class="dock-btn" id="btn-clear-cars">Clear cars</button>
+      <button type="button" class="dock-btn" id="btn-clear-spawners">Clear spawners</button>
+    </div>
+  </aside>
+
+  <!-- ============================ MENUS ============================ -->
+  <div class="menu" id="menu-file" hidden role="menu">
+    <div class="menu-head">Maps</div>
+    <div class="menu-row">
+      <button type="button" class="menu-ico" data-tip="Save"><svg class="ico"><use href="#i-save"/></svg></button>
+      <button type="button" class="menu-ico" data-tip="Load"><svg class="ico"><use href="#i-load"/></svg></button>
+      <button type="button" class="menu-ico" data-tip="New"><svg class="ico"><use href="#i-plus"/></svg></button>
+      <button type="button" class="menu-ico" data-tip="Export"><svg class="ico"><use href="#i-export"/></svg></button>
+      <button type="button" class="menu-ico" data-tip="Import"><svg class="ico"><use href="#i-import"/></svg></button>
+      <button type="button" class="menu-ico danger" data-tip="Delete"><svg class="ico"><use href="#i-trash"/></svg></button>
+    </div>
+    <ul class="map-list">
+      <li class="on"><span class="map-dot"></span>Untitled</li>
+      <li><span class="map-dot"></span>Downtown grid</li>
+      <li><span class="map-dot"></span>Highway merge</li>
+    </ul>
+    <div class="menu-group">
+      <div class="menu-head soft">Traffic state</div>
+      <div class="menu-row">
+        <button type="button" class="menu-ico" data-tip="Save state"><svg class="ico"><use href="#i-car"/></svg></button>
+        <button type="button" class="menu-ico" data-tip="Load state"><svg class="ico"><use href="#i-restore"/></svg></button>
+      </div>
+    </div>
+    <div class="menu-group">
+      <div class="menu-head soft">Trace</div>
+      <div class="menu-row">
+        <button type="button" class="menu-ico" data-tip="Pick area"><svg class="ico"><use href="#i-pin"/></svg></button>
+        <button type="button" class="menu-ico" data-tip="Adjust"><svg class="ico"><use href="#i-adjust"/></svg></button>
+        <button type="button" class="menu-ico" data-tip="Lock"><svg class="ico"><use href="#i-lock"/></svg></button>
+      </div>
+      <div class="sliders">
+        <label data-tip="Opacity"><span class="sl-ico">α</span><input type="range" min="5" max="95" value="70"><span>70%</span></label>
+        <label data-tip="Scale"><span class="sl-ico">⤢</span><input type="range" min="25" max="300" value="100"><span>100%</span></label>
+        <label data-tip="Rotate"><span class="sl-ico">↻</span><input type="range" min="-90" max="90" value="0"><span>0°</span></label>
+      </div>
+    </div>
+  </div>
+
+  <div class="menu menu-grid" id="menu-engine" hidden role="menu">
+    <div class="menu-head span">Engine</div>
+    <button type="button" class="tog on" data-tip="Signals" aria-pressed="true"><img class="sign" src="icons/traffic-light.png" alt=""></button>
+    <button type="button" class="tog" data-tip="Light visibility" aria-pressed="false"><svg class="ico"><use href="#i-sun"/></svg></button>
+    <button type="button" class="tog on" data-tip="Cars use parking" aria-pressed="true"><img src="signs/parking.png" alt=""></button>
+    <button type="button" class="tog" data-tip="Lane changes" aria-pressed="false"><svg class="ico"><use href="#i-lanes"/></svg></button>
+    <button type="button" class="tog" data-tip="Debug rings" aria-pressed="false"><svg class="ico"><use href="#i-rings"/></svg></button>
+    <button type="button" class="tog" data-tip="LC windows" aria-pressed="false"><svg class="ico"><use href="#i-lc-window"/></svg></button>
+    <button type="button" class="tog" data-tip="Skip draw FF" aria-pressed="false"><svg class="ico"><use href="#i-ffwd"/></svg></button>
+  </div>
+
+  <div class="menu" id="menu-zone" hidden role="menu">
+    <div class="menu-head">Zone</div>
+    <div class="zone-swatches">
+      <button type="button" class="zone-sw on" data-zone="res" style="--z:#5a8f5a" data-tip="Residential"></button>
+      <button type="button" class="zone-sw" data-zone="hires" style="--z:#3d6b3d" data-tip="High residential"></button>
+      <button type="button" class="zone-sw" data-zone="com" style="--z:#6a7fb0" data-tip="Commercial"></button>
+      <button type="button" class="zone-sw" data-zone="off" style="--z:#8a6a9a" data-tip="Office"></button>
+    </div>
+  </div>
+
+  <!-- ============================ CAR OVERLAY ============================ -->
+  <div class="panel card-car" id="card-car" hidden>
+    <div class="card-head">
+      <span class="card-id"><i class="card-dot info"></i>CAR #42</span>
+      <span class="co-badge">Following</span>
+      <button type="button" class="ico-btn sm" data-close="card-car" data-tip="Close"><svg class="ico ico-sm"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="co-status">
+      <div class="k">Status</div>
+      <div class="v" id="co-status">Cruising · gap OK</div>
+    </div>
+    <div class="card-metrics">
+      <div><span class="k">Speed</span><span class="v">18 <em>u/s</em></span></div>
+      <div><span class="k">Target</span><span class="v">22 <em>u/s</em></span></div>
+      <div><span class="k">ETA</span><span class="v">4.2<em>s</em></span></div>
+      <div><span class="k">Left</span><span class="v">36 <em>u</em></span></div>
+    </div>
+    <div class="card-tags"><span>cruise</span><span>lane 1</span><span>signal clear</span></div>
+    <button type="button" class="dock-btn" id="co-why-btn">Why is it doing this?</button>
+    <div class="co-why" id="co-why" hidden>
+      <div class="co-why-title">Why · live</div>
+      <div class="co-why-verdict">Holding speed — lead gap above caution</div>
+      <div class="co-why-facts">Lead #18 @ 14u · same lane · no yield</div>
+      <div class="co-why-sub">Speed caps</div>
+      <ul class="co-why-list">
+        <li>Limit 22 u/s</li>
+        <li>Lead match 19 u/s</li>
+        <li>Curve 24 u/s</li>
+      </ul>
+    </div>
+    <details class="co-sec" open>
+      <summary>Sensors <span class="brief">ok</span></summary>
+      <div class="co-rows">
+        <div class="opt-row"><span>Caution</span><span class="mono">0.12</span></div>
+        <div class="opt-row"><span>Nearby</span><span class="mono">3</span></div>
+        <div class="opt-row"><span>Lead</span><span class="mono">#18 · 14u</span></div>
+        <div class="opt-row"><span>Yielding for</span><span class="mono">—</span></div>
+        <div class="opt-row"><span>Safety</span><span class="mono">clear</span></div>
+      </div>
+    </details>
+    <details class="co-sec">
+      <summary>Lane change <span class="brief">idle</span></summary>
+      <div class="co-rows">
+        <div class="opt-row"><span>Phase</span><span class="mono">—</span></div>
+        <div class="opt-row"><span>Plan</span><span class="mono">—</span></div>
+        <div class="opt-row"><span>Blinker</span><span class="mono">off</span></div>
+        <div class="opt-row"><span>Gap A / B</span><span class="mono">—</span></div>
+      </div>
+    </details>
+    <details class="co-sec">
+      <summary>Parking <span class="brief">none</span></summary>
+      <div class="co-rows">
+        <div class="opt-row"><span>Phase</span><span class="mono">—</span></div>
+        <div class="opt-row"><span>Spot</span><span class="mono">—</span></div>
+      </div>
+    </details>
+    <div class="co-actions">
+      <button type="button" class="dock-btn">Unfollow</button>
+      <button type="button" class="dock-btn" id="btn-control-car">Control car</button>
+      <button type="button" class="dock-btn danger">Delete</button>
+    </div>
+  </div>
+
+  <!-- ============================ SIGNAL PANEL ============================ -->
+  <div class="panel card-signal" id="card-signal" hidden>
+    <div class="card-head">
+      <span class="card-id"><i class="card-dot go"></i>TRAFFIC SIGNAL</span>
+      <button type="button" class="ico-btn sm" data-close="card-signal"><svg class="ico ico-sm"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="opt-row"><span>Intersection</span><button type="button" class="chip on switch">On</button></div>
+    <div class="opt-row"><span>Right on red</span><button type="button" class="chip on switch">On</button></div>
+    <div class="opt-row"><span>Left turns</span><button type="button" class="chip cycle">Auto</button></div>
+    <div class="sig-timing">
+      <label>Green (s)<input type="number" value="10" step="0.5"></label>
+      <label>Yellow (s)<input type="number" value="3.5" step="0.1"></label>
+      <label>All-red (s)<input type="number" value="1.5" step="0.1"></label>
+      <label>Prot. left (s)<input type="number" value="5" step="0.5"></label>
+    </div>
+    <div class="dock-sec-title">Signal heads</div>
+    <div class="sig-heads">
+      <div class="sig-head-row"><span>Seg 3 · L0</span><button class="chip sm">L</button><button class="chip sm on">↑</button><button class="chip sm">R</button><button class="chip sm danger">✕</button></div>
+      <div class="sig-head-row"><span>Seg 7 · L1</span><button class="chip sm on">L</button><button class="chip sm">↑</button><button class="chip sm">R</button><button class="chip sm danger">✕</button></div>
+    </div>
+    <div class="co-actions">
+      <button type="button" class="dock-btn">+ Head</button>
+      <button type="button" class="dock-btn" data-close="card-signal">Close</button>
+    </div>
+  </div>
+
+  <!-- ============================ CAR CONTROL HUD ============================ -->
+  <div id="car-control-hud" hidden>
+    <div class="cc-head">
+      <span id="cc-car-id">CAR #42</span>
+      <button type="button" class="ico-btn sm" id="cc-exit" data-tip="Release"><svg class="ico ico-sm"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="cc-row">
+      <button type="button" class="cc-btn go" data-tip="Gas">▲</button>
+      <button type="button" class="cc-btn warn" data-tip="Brake">▼</button>
+      <button type="button" class="cc-btn danger" data-tip="Full stop">■</button>
+    </div>
+    <div class="cc-row">
+      <button type="button" class="cc-btn" data-tip="Left blinker">◀</button>
+      <button type="button" class="cc-btn" data-tip="Right blinker">▶</button>
+    </div>
+    <div class="cc-row">
+      <button type="button" class="cc-btn" data-tip="Force left">⤴ L</button>
+      <button type="button" class="cc-btn" data-tip="Force right">⤴ R</button>
+    </div>
+  </div>
+
+  <!-- ============================ TOOL BAR ============================ -->
+  <div class="toolbar" role="toolbar" aria-label="Tools">
+    <div class="tb-left">
+      <button type="button" class="ico-btn" id="btn-file" data-tip="Maps" aria-expanded="false" aria-controls="menu-file">
+        <svg class="ico"><use href="#i-folder"/></svg>
+      </button>
+      <span class="map-name" id="map-name">Untitled</span>
+    </div>
+
+    <div class="tb-center">
+      <button type="button" class="tool" data-tool="build" data-tip="Build" aria-pressed="false">
+        <img class="sign" src="icons/build-road.png" alt="">
+      </button>
+      <button type="button" class="tool" data-tool="upgrade" data-tip="Upgrade" aria-pressed="false">
+        <img class="sign" src="icons/upgrade.png" alt="">
+      </button>
+      <button type="button" class="tool" data-tool="inset" data-tip="Inset" aria-pressed="false">
+        <svg class="ico"><use href="#i-inset"/></svg>
+      </button>
+      <button type="button" class="tool" data-tool="delete" data-tip="Delete" aria-pressed="false">
+        <svg class="ico"><use href="#i-trash"/></svg>
+      </button>
+      <button type="button" class="tool" data-tool="parking" data-tip="Parking" aria-pressed="false">
+        <img class="sign" src="signs/parking.png" alt="">
+      </button>
+      <button type="button" class="tool" data-tool="zone" data-tip="Zone" aria-pressed="false" id="btn-zone">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" fill="currentColor"/><rect x="13.5" y="3.5" width="7" height="7" fill="currentColor" opacity=".7"/><rect x="3.5" y="13.5" width="7" height="7" fill="currentColor" opacity=".55"/><rect x="13.5" y="13.5" width="7" height="7" fill="currentColor" opacity=".4"/></svg>
+      </button>
+      <span class="tb-gap"></span>
+      <button type="button" class="tool" data-tool="drive" data-tip="Drive" aria-pressed="false">
+        <img class="sign" src="icons/drive.png" alt="">
+      </button>
+    </div>
+
+    <div class="tb-right">
+      <button type="button" class="ico-btn" id="btn-engine" data-tip="Engine" aria-expanded="false" aria-controls="menu-engine">
+        <svg class="ico"><use href="#i-engine"/></svg>
+      </button>
+
+      <div class="clock" id="ff-panel" aria-label="Simulation time">
+        <div class="ff-readout">
+          <span class="clock-time" id="clock-time">12:00a</span>
+        </div>
+        <button type="button" class="clk-btn" id="btn-pause" data-tip="Pause" aria-pressed="false">
+          <svg class="ico ico-sm"><use href="#i-pause"/></svg>
+        </button>
+        <div class="speeds" id="speeds">
+          <button type="button" class="spd sel-ring on" data-speed="1" data-tip="1×">▶</button>
+          <button type="button" class="spd sel-ring" data-speed="2" data-tip="2×">▶▶</button>
+          <button type="button" class="spd sel-ring" data-speed="4" data-tip="4×">▶▶▶</button>
+          <button type="button" class="spd sel-ring" data-speed="8" data-tip="8×">▶▶▶▶</button>
+        </div>
+        <div class="ff-skip-wrap">
+          <button type="button" class="clk-btn skip" id="btn-skip" data-tip="Skip">+3s</button>
+          <button type="button" class="clk-btn caret" id="ff-skip-caret" data-tip="Skip interval">▾</button>
+          <div class="ff-skip-menu" id="ff-skip-menu" hidden>
+            <button type="button" data-sec="3" class="on">+3s</button>
+            <button type="button" data-sec="5">+5s</button>
+            <button type="button" data-sec="10">+10s</button>
+            <button type="button" data-sec="30">+30s</button>
+            <button type="button" data-sec="60">+1min</button>
+          </div>
+        </div>
+        <button type="button" class="clk-btn" id="ff-btn-clock" data-tip="Custom minutes">
+          <svg class="ico ico-sm"><use href="#i-clock"/></svg>
+        </button>
+        <div class="ff-minutes" id="ff-minutes" hidden>
+          <label>Min <input id="ff-minutes-input" type="number" min="1" max="180" value="5"></label>
+          <button type="button" class="chip" id="ff-minutes-go">Go</button>
+        </div>
+        <div class="ff-scrub" id="ff-scrub" hidden>
+          <div class="ff-scrub-label">Scrubbing…</div>
+          <div class="ff-scrub-bar"><div class="ff-scrub-fill" id="ff-scrub-fill"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================ STATUS ============================ -->
+  <footer class="botbar" role="contentinfo">
+    <span class="mode"><i class="mode-dot" id="mode-dot"></i><span id="mode-label">View</span></span>
+    <span class="bot-spacer"></span>
+    <button type="button" class="bot-sample" id="btn-sample-car" data-tip="Car inspector"><svg class="ico ico-sm"><use href="#i-car"/></svg></button>
+    <button type="button" class="bot-sample" id="btn-sample-signal" data-tip="Signal panel"><img class="sign-xs" src="icons/traffic-light.png" alt=""></button>
+    <button type="button" class="bot-sample" id="btn-sample-control" data-tip="Car control pad"><svg class="ico ico-sm"><use href="#i-play"/></svg></button>
+    <button type="button" class="bot-sample" id="btn-sample-toast" data-tip="Toast">!</button>
+    <button type="button" class="bot-sample" id="btn-sample-scrub" data-tip="FF scrub sample">≪</button>
+    <span class="bot-stat" data-tip="Roads"><svg class="ico ico-xs"><use href="#i-road"/></svg><b id="sb-roads">12</b></span>
+    <span class="bot-stat" data-tip="Junctions"><img class="sign-xs" src="signs/intersection.png" alt=""><b id="sb-junctions">4</b></span>
+    <span class="bot-stat" data-tip="Cars"><svg class="ico ico-xs"><use href="#i-car"/></svg><b id="sb-cars">24</b></span>
+    <span class="bot-stat" data-tip="Zoom"><b id="sb-zoom">100%</b></span>
+  </footer>
+
+  <script src="icons.js"></script>
+  <script src="ui.js"></script>
+</body>
+</html>

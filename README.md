@@ -4,7 +4,7 @@ Canvas-based traffic simulator versions extracted from [LCN](https://github.com/
 
 ## Latest
 
-Open **`trafficSim4.7/index4_7.html`** in a browser for the current build. Deep architecture notes live in `trafficSim4.7/helpers/CODEBASE.md`.
+Open **`trafficSim4.8/index4_8.html`** in a browser for the current build. Deep architecture notes live in `trafficSim4.8/helpers/CODEBASE.md`.
 
 ## All versions
 
@@ -18,7 +18,7 @@ Open **`trafficSim4.7/index4_7.html`** in a browser for the current build. Deep 
 | `trafficSim3_7 copy` | Duplicate snapshot of 3.7 work |
 | `trafficSim4` | 4.0 (`index4.html`) |
 | `trafficSim4-c` | 4.0 variant |
-| `trafficSim4.1` … `trafficSim4.7` | 4.x line (`index4_N.html` in each) |
+| `trafficSim4.1` … `trafficSim4.8` | 4.x line (`index4_N.html` in each) |
 | `trafficSim4.4-c` | 4.4 variant |
 
 ## Run locally
@@ -29,7 +29,7 @@ From this repo root, serve over HTTP (some features use `localStorage` and work 
 python3 -m http.server 8080
 ```
 
-Then visit e.g. `http://localhost:8080/trafficSim4.7/index4_7.html`.
+Then visit e.g. `http://localhost:8080/trafficSim4.8/index4_8.html`.
 
 ## License
 

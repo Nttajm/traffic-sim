@@ -1,0 +1,187 @@
+<html lang="en"><head><meta charset="utf-8">
+    <title>Trafficsim Road Builder</title>
+    <meta name="claude:search" content="Top-down road builder in the style of Cities: Skylines. Draw curved roads, set forward and back lane counts, join roads as intersections or angled merges (15 to 90 degrees) with acceleration lanes and chevron gores, automatic lane tapers, lane markings and turn arrows. Skeuomorphic 2014-style toolbar.">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <style>
+    :root{--bg:#d9dbdc;--bg2:#aeb3b7;--tx:#2b2f33;--bd:#6d7276;--hi:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+    @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#55595d;--bg2:#2e3236;--tx:#eceef0;--bd:#111;--hi:#80858a;color-scheme:dark}}
+    :root[data-theme=dark]{--bg:#55595d;--bg2:#2e3236;--tx:#eceef0;--bd:#111;--hi:#80858a;color-scheme:dark}
+    html{scroll-padding-top:env(safe-area-inset-top,0px)}
+    html,body{margin:0;height:100%;background:var(--bg2)}
+    body{font:12px/1.35 "Helvetica Neue",Helvetica,Arial,sans-serif;color:var(--tx);display:flex;flex-direction:column;overflow:hidden}
+    #top{display:flex;flex-wrap:wrap;gap:6px 10px;padding:6px 8px;background:linear-gradient(var(--hi),var(--bg) 40%,var(--bg2));border-bottom:1px solid var(--bd);box-shadow:0 2px 4px rgba(0,0,0,.35);align-items:center;z-index:2}
+    .g{display:flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid var(--bd);border-radius:4px;background:rgba(0,0,0,.06);box-shadow:inset 0 1px 3px rgba(0,0,0,.3)}
+    .g b{text-shadow:0 1px 0 var(--hi);font-weight:700}
+    .b{font:inherit;color:var(--tx);padding:3px 9px;border:1px solid var(--bd);border-radius:4px;cursor:pointer;background:linear-gradient(var(--hi),var(--bg) 50%,var(--bg2));box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 1px 2px rgba(0,0,0,.35);text-shadow:0 1px 0 rgba(255,255,255,.4)}
+    .b.on{background:linear-gradient(var(--bg2),var(--bg));box-shadow:inset 0 2px 4px rgba(0,0,0,.5);color:#b3380b;font-weight:700}
+    #w{flex:1;position:relative;min-height:0}
+    canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair;touch-action:none}
+    #pn{position:absolute;right:8px;top:8px;width:200px;padding:8px;border:1px solid var(--bd);border-radius:6px;background:linear-gradient(var(--hi),var(--bg));box-shadow:0 3px 8px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.5);display:none}
+    #pn h4{margin:0 0 6px;text-shadow:0 1px 0 var(--hi)}#pn div{margin:5px 0}
+    #hint{position:absolute;left:8px;bottom:8px;padding:4px 8px;border-radius:4px;background:rgba(20,22,24,.75);color:#eee;max-width:70%}
+    input[type=range]{width:80px}
+    </style></head><body>
+    <div id="top">
+    <span class="g"><b>Tool</b><button class="b" data-t="sel">Select (V)</button><button class="b on" data-t="road">Road (R)</button><button class="b" data-t="del">Bulldoze (X)</button></span>
+    <span class="g"><b>Join as</b><button class="b on" data-m="int">Intersection (I)</button><button class="b" data-m="merge">Merge (M)</button></span>
+    <span class="g">Merge angle <input id="ang" type="range" min="15" max="90" value="30"><i id="av">30°</i> Accel lane <input id="acl" type="range" min="60" max="300" value="140"></span>
+    <span class="g">New road fwd <select id="nf"><option>1</option><option selected="">2</option><option>3</option><option>4</option></select> back <select id="nr"><option>0</option><option>1</option><option selected="">2</option><option>3</option><option>4</option></select> <label><input id="ac" type="checkbox" checked=""> Auto-curve</label></span>
+    <span class="g"><button class="b" id="un">Undo</button><button class="b" id="cl">Clear</button></span>
+    </div>
+    <div id="w"><canvas id="c" width="1770" height="1397"></canvas><div id="pn"></div><div id="hint">Road: click to start, click to extend. Click ON a road to join it (Intersection or Merge mode). Right-click ends the chain. Wheel zooms.</div></div>
+    <script>
+    const $=id=>document.getElementById(id),C=$('c'),X=C.getContext('2d'),W=14,dpr=devicePixelRatio||1;
+    let uid=1,N=[],S=[],cam={x:0,y:0,z:1},tool='road',mode='int',sel=null,dr=null,from=null,ms={x:0,y:0},undo=[],vw=1,vh=1,dirty=1;
+    const L=(a,b,t)=>a+(b-a)*t,sm=t=>t*t*(3-2*t),cl=(v,a,b)=>Math.max(a,Math.min(b,v)),mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+    const nn=(x,y)=>{const n={id:uid++,x,y};N.push(n);return n};
+    const mk=(a,b,o={})=>{const s={id:uid++,a,b,c:null,cv:0,f:1,r:1,arr:{a:[],b:[]},ac:null,mg:null,...o};s.c=s.c||mid(a,b);S.push(s);return s};
+    const inc=n=>S.filter(s=>s.a==n||s.b==n);
+    function bz(s,t){const a=s.a,b=s.b,c=s.c,u=1-t;return{x:u*u*a.x+2*u*t*c.x+t*t*b.x,y:u*u*a.y+2*u*t*c.y+t*t*b.y}}
+    function tg(s,t){const a=s.a,b=s.b,c=s.c,x=2*(1-t)*(c.x-a.x)+2*t*(b.x-c.x),y=2*(1-t)*(c.y-a.y)+2*t*(b.y-c.y),l=Math.hypot(x,y)||1;return{x:x/l,y:y/l}}
+    const ser=()=>JSON.stringify({u:uid,n:N.map(n=>({id:n.id,x:n.x,y:n.y})),s:S.map(s=>({id:s.id,a:s.a.id,b:s.b.id,c:s.c,cv:s.cv,f:s.f,r:s.r,arr:s.arr,ac:s.ac,mg:s.mg}))});
+    function des(j){const d=JSON.parse(j);uid=d.u;N=d.n;S=d.s.map(s=>({...s,a:N.find(n=>n.id==s.a),b:N.find(n=>n.id==s.b)}));sel=null;from=null}
+    const save=()=>{try{localStorage.setItem('rb1',ser())}catch(e){}};
+    function mut(fn){undo.push(ser());if(undo.length>60)undo.shift();fn();prep();save();dirty=1}
+    // lane profile along a segment (fractional lane counts so tapers are real wedges)
+    function prof(s,t){const T=Math.min(.45,110/s.len);let f=s.f,r=s.r;for(const e of[0,1]){const w=sm(cl(1-(e?1-t:t)/T,0,1));f-=(s.f-s.e[e].f)*w;r-=(s.r-s.e[e].r)*w}return{f,r}}
+    function lx(p,d,q,e,fb,R){const den=d.x*e.y-d.y*e.x;if(Math.abs(den)<.05)return fb;const s=((q.x-p.x)*e.y-(q.y-p.y)*e.x)/den,r={x:p.x+d.x*s,y:p.y+d.y*s};return Math.hypot(r.x-fb.x,r.y-fb.y)>R*2.5?fb:r}
+    function prep(){
+     for(const n of N)n.d=inc(n);
+     for(const s of S){s.len=Math.hypot(s.a.x-s.c.x,s.a.y-s.c.y)+Math.hypot(s.b.x-s.c.x,s.b.y-s.c.y)||1;s.e=[{f:s.f,r:s.r},{f:s.f,r:s.r}]}
+     // degree-2 nodes: lane count mismatch -> automatic taper (lane drop / lane add)
+     for(const n of N)if(n.d.length==2&&n.d[0]!=n.d[1]){const[s,t]=n.d,io=q=>q.b==n?{i:q.f,o:q.r}:{i:q.r,o:q.f},a=io(s),b=io(t),set=(q,i,o)=>{q.e[q.b==n?1:0]=q.b==n?{f:i,r:o}:{f:o,r:i}};
+      set(s,Math.min(a.i,b.o),Math.min(a.o,b.i));set(t,Math.min(b.i,a.o),Math.min(b.o,a.i))}
+     for(const s of S){const k=Math.max(8,Math.ceil(s.len/5));s.p=[];
+      for(let i=0;i<=k;i++){const t=i/k,p=bz(s,t),d=tg(s,t),q=prof(s,t);let ef=0,er=0;
+       if(s.ac){const x=(s.ac.end?1-t:t)*s.len,A=s.ac.len,ex=x<A*.6?1:x<A?1-sm((x-A*.6)/(A*.4)):0;if(s.ac.side=='f')ef=ex;else er=ex}
+       const sh=s.r==0?-q.f*W/2:s.f==0?q.r*W/2:0;
+       s.p.push({x:p.x,y:p.y,nx:-d.y,ny:d.x,t,sh,wf:(q.f+ef)*W,wr:(q.r+er)*W})}}
+     for(const n of N){n.R=0;n.leg=null;if(n.d.length<3)continue;
+      const ls=n.d.map(s=>{const e=s.a==n?0:1,q=s.p[e?s.p.length-1:0];return{s,e,w:q.wf+q.wr}});
+      n.R=Math.max(...ls.map(l=>l.w))*.55+20;
+      n.leg=ls.map(l=>{const s=l.s,e=l.e,t=cl(e?1-n.R/s.len:n.R/s.len,.03,.97),P=bz(s,t),tv=tg(s,t),d=e?{x:-tv.x,y:-tv.y}:tv,rp={x:-d.y,y:d.x},
+        sh=s.r==0?-s.f*W/2:s.f==0?s.r*W/2:0,shd=e?-sh:sh,wR=(e?s.r:s.f)*W,wL=(e?s.f:s.r)*W;
+       return{s,e,P,d,rp,shd,wR,wL,nIn:e?s.f:s.r,ang:Math.atan2(d.y,d.x),E:{x:P.x+rp.x*(shd+wR),y:P.y+rp.y*(shd+wR)},Q:{x:P.x+rp.x*(shd-wL),y:P.y+rp.y*(shd-wL)}}}).sort((a,b)=>a.ang-b.ang);
+      n.leg.forEach((l,i)=>{const m=n.leg[(i+1)%n.leg.length],fb={x:(l.E.x+m.Q.x)/2*.7+n.x*.3,y:(l.E.y+m.Q.y)/2*.7+n.y*.3};l.cx=lx(l.E,l.d,m.Q,m.d,fb,n.R)})}
+    }
+    function hitSeg(w,r){let b=null,bd=r;for(const s of S)for(const p of s.p){const d=Math.hypot(p.x-w.x,p.y-w.y);if(d<bd){bd=d;b={s,t:p.t,d}}}return b}
+    function split(s,t){const A=s.a,B=s.b,Cc=s.c,q0={x:L(A.x,Cc.x,t),y:L(A.y,Cc.y,t)},q1={x:L(Cc.x,B.x,t),y:L(Cc.y,B.y,t)},M=nn(L(q0.x,q1.x,t),L(q0.y,q1.y,t));
+     const s1=mk(A,M,{f:s.f,r:s.r,c:q0,cv:s.cv,arr:{a:s.arr.a,b:[]},ac:s.ac&&!s.ac.end?s.ac:null,mg:s.mg}),s2=mk(M,B,{f:s.f,r:s.r,c:q1,cv:s.cv,arr:{a:[],b:s.arr.b},ac:s.ac&&s.ac.end?s.ac:null});
+     S.splice(S.indexOf(s),1);return[M,s1,s2]}
+    function autoC(a,p){if(!$('ac').checked||inc(a).length!=1)return null;const s0=inc(a)[0],D=s0.b==a?tg(s0,1):(t=>({x:-t.x,y:-t.y}))(tg(s0,0)),v={x:p.x-a.x,y:p.y-a.y},pr=v.x*D.x+v.y*D.y;
+     return pr<Math.hypot(v.x,v.y)*.3?null:{x:a.x+D.x*pr*.5,y:a.y+D.y*pr*.5}}
+    // merge geometry: ramp arrives parallel to the main road at angle-controlled approach, ends flush as an added acceleration lane
+    function mgeo(fr,s,t,ang){const P=bz(s,t),T=tg(s,t),dl=((P.x-fr.x)*T.x+(P.y-fr.y)*T.y)>=0?1:-1,D={x:T.x*dl,y:T.y*dl},rp={x:-D.y,y:D.x},
+     sg=((fr.x-P.x)*rp.x+(fr.y-P.y)*rp.y)>=0?1:-1,u={x:rp.x*sg,y:rp.y*sg},q=prof(s,t),sh=s.r==0?-q.f*W/2:s.f==0?q.r*W/2:0,pos=(u.x*-T.y+u.y*T.x)>0,
+     edge=pos?sh+q.f*W:q.r*W-sh,G={x:P.x+u.x*(edge+W/2),y:P.y+u.y*(edge+W/2)},h=Math.max(8,Math.abs((fr.x-G.x)*u.x+(fr.y-G.y)*u.y)),a=ang*Math.PI/180,
+     k=h/Math.sin(a);let c={x:fr.x+(Math.cos(a)*D.x-Math.sin(a)*u.x)*k,y:fr.y+(Math.cos(a)*D.y-Math.sin(a)*u.y)*k};
+     if((c.x-G.x)*D.x+(c.y-G.y)*D.y>-12)c={x:G.x-D.x*12,y:G.y-D.y*12};
+     return{P,D,u,pos,edge,G,c,dl}}
+    function merge(fr,s,t,ang,A){const g=mgeo(fr,s,t,ang),[M,s1,s2]=split(s,t),ds=g.dl==1?s2:s1;prep();
+     ds.ac={end:g.dl==1?0:1,side:g.pos?'f':'r',len:Math.min(A,ds.len*.95)};
+     mk(fr,nn(g.G.x,g.G.y),{f:1,r:0,c:g.c,cv:1,mg:{P:g.P,u:g.u,D:g.D,edge:g.edge}})}
+    function rm(s){S.splice(S.indexOf(s),1);N=N.filter(n=>inc(n).length);sel=null;from=null;panel()}
+    function target(w){const n=N.find(n=>Math.hypot(n.x-w.x,n.y-w.y)<12/cam.z);if(n)return{n};const h=hitSeg(w,10/cam.z);if(h&&h.t>.06&&h.t<.94)return{h};return{p:w}}
+    function clickRoad(w){const T=target(w);mut(()=>{let n=T.n;
+     if(!from){if(T.h)n=split(T.h.s,T.h.t)[0];else if(!n)n=nn(w.x,w.y);from=n;return}
+     if(T.h&&mode=='merge'){merge(from,T.h.s,T.h.t,+$('ang').value,+$('acl').value);from=null;return}
+     if(T.h)n=split(T.h.s,T.h.t)[0];else if(!n)n=nn(w.x,w.y);
+     if(n==from)return;const c=autoC(from,n);mk(from,n,{f:+$('nf').value,r:+$('nr').value,c,cv:c?1:0});from=n})}
+    // ---- drawing
+    const inJ=(p,k=1)=>N.some(n=>n.R&&Math.hypot(p.x-n.x,p.y-n.y)<n.R*k);
+    function rib(s,ex,col,k){X.fillStyle=col;let run=[];const fl=()=>{if(run.length>1){X.beginPath();for(const p of run)X.lineTo(p.x+p.nx*(p.sh+p.wf+ex),p.y+p.ny*(p.sh+p.wf+ex));for(let i=run.length;i--;){const p=run[i];X.lineTo(p.x+p.nx*(p.sh-p.wr-ex),p.y+p.ny*(p.sh-p.wr-ex))}X.fill()}run=[]};
+     for(const p of s.p){if(k&&inJ(p,k))fl();else run.push(p)}fl()}
+    function ln(s,off,ok,col,lw,dash){X.strokeStyle=col;X.lineWidth=lw;X.setLineDash(dash||[]);X.beginPath();let on=0;for(const p of s.p){if(ok(p)&&!inJ(p)){const o=off(p),x=p.x+p.nx*o,y=p.y+p.ny*o;on?X.lineTo(x,y):X.moveTo(x,y);on=1}else on=0}X.stroke();X.setLineDash([])}
+    function jpath(n){const l=n.leg;X.beginPath();X.moveTo(l[0].Q.x,l[0].Q.y);l.forEach((a,i)=>{X.lineTo(a.E.x,a.E.y);X.quadraticCurveTo(a.cx.x,a.cx.y,l[(i+1)%l.length].Q.x,l[(i+1)%l.length].Q.y)});X.closePath()}
+    function gore(s){const m=s.mg,O={x:m.P.x+m.u.x*m.edge,y:m.P.y+m.u.y*m.edge},u=m.u,D=m.D,ins=[],ed=[];
+     for(let i=s.p.length-1;i>=0;i--){const p=s.p[i],ix=p.x-u.x*W/2,iy=p.y-u.y*W/2,g=(ix-O.x)*u.x+(iy-O.y)*u.y;if(g>W*1.5)break;ins.push([ix,iy]);ed.push([ix-u.x*g,iy-u.y*g])}
+     if(ins.length<2)return;X.save();X.beginPath();for(const q of ins)X.lineTo(q[0],q[1]);for(let i=ed.length;i--;)X.lineTo(ed[i][0],ed[i][1]);X.closePath();X.fillStyle='#505357';X.fill();X.clip();
+     X.strokeStyle='#f2f2f2';X.lineWidth=2;for(let a=-4;a>-W*16;a-=11){X.beginPath();for(const[v,dv]of[[0,-9],[W*.75,0],[W*1.5,-9]])X.lineTo(O.x+D.x*(a+dv)+u.x*v,O.y+D.y*(a+dv)+u.y*v);X.stroke()}X.restore();
+     X.strokeStyle='#f2f2f2';X.lineWidth=1.6;X.beginPath();for(const q of ins)X.lineTo(q[0],q[1]);X.stroke()}
+    function arrowFor(n,l,i){const ov=l.s.arr[l.e?'b':'a'][i];if(ov)return ov;const av={},fd={x:-l.d.x,y:-l.d.y};
+     for(const m of n.leg)if(m!=l&&m.wR>0){const a=Math.atan2(fd.x*m.d.y-fd.y*m.d.x,fd.x*m.d.x+fd.y*m.d.y)*180/Math.PI;if(Math.abs(a)<30)av.S=1;else if(a>0&&a<=150)av.R=1;else if(a<0&&a>=-150)av.L=1}
+     const k=l.nIn;let c=k==1?'LSR':k==2?(i==0?'LS':'SR'):i==0?'L':i==k-1?'R':'S';c=[...c].filter(x=>av[x]).join('');return c||'S'}
+    function arrow(x,y,dx,dy,code){X.save();X.translate(x,y);X.rotate(Math.atan2(dy,dx)+Math.PI/2);X.strokeStyle=X.fillStyle='#f2f2f2';X.lineWidth=2;X.beginPath();X.moveTo(0,9);X.lineTo(0,-1);X.stroke();
+     const hd=(px,py,a)=>{X.save();X.translate(px,py);X.rotate(a);X.beginPath();X.moveTo(0,-5);X.lineTo(-3.5,1);X.lineTo(3.5,1);X.fill();X.restore()};
+     for(const c of code){if(c=='S')hd(0,-4,0);else{const g=c=='L'?-1:1;X.beginPath();X.moveTo(0,-1);X.lineTo(g*6,-7);X.stroke();hd(g*6,-7,g*Math.PI/4)}}X.restore()}
+    function draw(){
+     X.setTransform(dpr,0,0,dpr,0,0);X.fillStyle='#7a9a5c';X.fillRect(0,0,vw,vh);
+     X.translate(vw/2,vh/2);X.scale(cam.z,cam.z);X.translate(-cam.x,-cam.y);
+     const x0=cam.x-vw/2/cam.z,x1=cam.x+vw/2/cam.z,y0=cam.y-vh/2/cam.z,y1=cam.y+vh/2/cam.z;
+     X.strokeStyle='rgba(0,0,0,.08)';X.lineWidth=1/cam.z;X.beginPath();for(let x=Math.floor(x0/100)*100;x<x1;x+=100){X.moveTo(x,y0);X.lineTo(x,y1)}for(let y=Math.floor(y0/100)*100;y<y1;y+=100){X.moveTo(x0,y);X.lineTo(x1,y)}X.stroke();
+     for(const s of S)rib(s,3,'#b9b6a8',.92);
+     X.strokeStyle='#b9b6a8';X.lineWidth=6;for(const n of N)if(n.leg){X.beginPath();n.leg.forEach((a,i)=>{const m=n.leg[(i+1)%n.leg.length];X.moveTo(a.E.x,a.E.y);X.quadraticCurveTo(a.cx.x,a.cx.y,m.Q.x,m.Q.y)});X.stroke()}
+     for(const s of S)rib(s,0,'#44474a',0);
+     for(const n of N)if(n.leg){jpath(n);X.fillStyle='#44474a';X.fill()}
+     for(const s of S)if(s.mg)gore(s);
+     const wh='#f2f2f2',ok2=(p,j)=>p.wf+p.wr>j*W+1.5;
+     for(const s of S){
+      ln(s,p=>p.sh+p.wf,p=>p.wf>2,wh,1.6);ln(s,p=>p.sh-p.wr,p=>p.wr>2,wh,1.6);
+      if(s.f>0&&s.r>0){ln(s,p=>p.sh+1.2,p=>p.wf>2&&p.wr>2,'#e8b923',1.3);ln(s,p=>p.sh-1.2,p=>p.wf>2&&p.wr>2,'#e8b923',1.3)}
+      if(s.r==0)for(let j=1;j<s.f+2;j++)ln(s,p=>p.sh-p.wr+j*W,p=>ok2(p,j),wh,1.2,[7,9]);
+      else if(s.f==0)for(let j=1;j<s.r+2;j++)ln(s,p=>p.sh+p.wf-j*W,p=>ok2(p,j),wh,1.2,[7,9]);
+      else{for(let k=1;k<=s.f+1;k++)ln(s,p=>p.sh+k*W,p=>p.wf>k*W+1.5,wh,1.2,[7,9]);for(let k=1;k<=s.r+1;k++)ln(s,p=>p.sh-k*W,p=>p.wr>k*W+1.5,wh,1.2,[7,9])}}
+     for(const n of N)if(n.leg)for(const l of n.leg){const{P,d,rp,shd,wR,wL}=l,at=(k,o)=>({x:P.x+d.x*k+rp.x*o,y:P.y+d.y*k+rp.y*o});
+      X.strokeStyle=wh;X.lineWidth=2.4;X.beginPath();for(let o=shd-wL+2;o<shd+wR;o+=5){const a=at(4,o),b=at(13,o);X.moveTo(a.x,a.y);X.lineTo(b.x,b.y)}X.stroke();
+      if(l.nIn>0){X.lineWidth=3;X.beginPath();const a=at(17,shd),b=at(17,shd-l.nIn*W);X.moveTo(a.x,a.y);X.lineTo(b.x,b.y);X.stroke();
+       for(let i=0;i<l.nIn;i++){const p=at(44,shd-(i+.5)*W);arrow(p.x,p.y,-d.x,-d.y,arrowFor(n,l,i))}}}
+     // overlays
+     const z=1/cam.z;
+     if(sel){X.strokeStyle='rgba(40,190,255,.95)';X.lineWidth=2*z;X.beginPath();for(const p of sel.p)X.lineTo(p.x+p.nx*p.sh,p.y+p.ny*p.sh);X.stroke();
+      X.setLineDash([4*z,4*z]);X.beginPath();X.moveTo(sel.a.x,sel.a.y);X.lineTo(sel.c.x,sel.c.y);X.lineTo(sel.b.x,sel.b.y);X.stroke();X.setLineDash([]);X.fillStyle='#ffd23a';X.strokeStyle='#222';X.lineWidth=z;X.fillRect(sel.c.x-5*z,sel.c.y-5*z,10*z,10*z);X.strokeRect(sel.c.x-5*z,sel.c.y-5*z,10*z,10*z)}
+     if(tool!='del')for(const n of N){X.beginPath();X.arc(n.x,n.y,3.5*z,0,7);X.fillStyle=n==from?'#ff7a1a':'#fff';X.fill();X.strokeStyle='#222';X.lineWidth=z;X.stroke()}
+     if(tool=='road'){const T=target(ms);
+      if(T.n||T.h){const q=T.n||bz(T.h.s,T.h.t);X.strokeStyle=T.h&&mode=='merge'?'#ff7a1a':'#3ac0ff';X.lineWidth=2*z;X.beginPath();X.arc(q.x,q.y,9*z,0,7);X.stroke()}
+      if(from){X.strokeStyle='rgba(255,255,255,.85)';X.lineWidth=W;X.globalAlpha=.45;X.beginPath();X.moveTo(from.x,from.y);
+       if(T.h&&mode=='merge'){const g=mgeo(from,T.h.s,T.h.t,+$('ang').value);X.quadraticCurveTo(g.c.x,g.c.y,g.G.x,g.G.y)}
+       else{const p=T.n||(T.h?bz(T.h.s,T.h.t):ms),c=autoC(from,p);c?X.quadraticCurveTo(c.x,c.y,p.x,p.y):X.lineTo(p.x,p.y)}
+       X.stroke();X.globalAlpha=1}}
+    }
+    // ---- UI
+    function resize(){const r=C.getBoundingClientRect();vw=r.width;vh=r.height;C.width=vw*dpr;C.height=vh*dpr;dirty=1}
+    addEventListener('resize',resize);
+    const wp=e=>{const r=C.getBoundingClientRect();return{x:(e.clientX-r.left-vw/2)/cam.z+cam.x,y:(e.clientY-r.top-vh/2)/cam.z+cam.y}};
+    C.oncontextmenu=e=>{e.preventDefault();from=null;dirty=1};
+    C.onpointerdown=e=>{C.setPointerCapture(e.pointerId);const w=wp(e),pan={k:'pan',sx:e.clientX,sy:e.clientY,cx:cam.x,cy:cam.y};
+     if(e.button==1||e.button==2){dr=pan;return}
+     if(tool=='road'){clickRoad(w);return}
+     if(tool=='del'){const h=hitSeg(w,12/cam.z);if(h)mut(()=>rm(h.s));return}
+     if(sel&&Math.hypot(sel.c.x-w.x,sel.c.y-w.y)<10/cam.z){undo.push(ser());dr={k:'c',s:sel};return}
+     const n=N.find(n=>Math.hypot(n.x-w.x,n.y-w.y)<10/cam.z);if(n){undo.push(ser());dr={k:'n',n};return}
+     const h=hitSeg(w,12/cam.z);sel=h?h.s:null;panel();dirty=1;if(!h)dr=pan};
+    C.onpointermove=e=>{ms=wp(e);if(dr){if(dr.k=='pan'){cam.x=dr.cx-(e.clientX-dr.sx)/cam.z;cam.y=dr.cy-(e.clientY-dr.sy)/cam.z}
+      else if(dr.k=='c'){dr.s.c={x:ms.x,y:ms.y};dr.s.cv=1;prep()}
+      else{dr.n.x=ms.x;dr.n.y=ms.y;for(const s of inc(dr.n))if(!s.cv)s.c=mid(s.a,s.b);prep()}}dirty=1};
+    C.onpointerup=()=>{if(dr&&dr.k!='pan')save();dr=null};
+    C.onwheel=e=>{e.preventDefault();const w=wp(e);cam.z=cl(cam.z*Math.exp(-e.deltaY*.0015),.25,3);const w2=wp(e);cam.x+=w.x-w2.x;cam.y+=w.y-w2.y;dirty=1};
+    const HT={sel:'Select: click a road to edit lanes / drag the yellow handle to bend it / drag nodes. Drag empty space to pan.',road:'Road: click to start, click to extend. Click ON a road to join it (Intersection or Merge mode). Right-click ends the chain. Wheel zooms.',del:'Bulldoze: click a road segment to remove it.'};
+    function setTool(t){tool=t;from=null;document.querySelectorAll('[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t==t));$('hint').textContent=HT[t];dirty=1}
+    function setMode(m){mode=m;document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m==m));dirty=1}
+    document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>setTool(b.dataset.t));
+    document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
+    $('ang').oninput=()=>{$('av').innerHTML=$('ang').value+'&deg;';dirty=1};
+    $('un').onclick=doUndo;$('cl').onclick=()=>mut(()=>{N=[];S=[];sel=null;from=null;panel()});
+    function doUndo(){if(undo.length){des(undo.pop());prep();save();panel();dirty=1}}
+    addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName)&&e.key.length==1)return;const k=e.key.toLowerCase();
+     if((e.ctrlKey||e.metaKey)&&k=='z'){e.preventDefault();doUndo()}else if(k=='v')setTool('sel');else if(k=='r')setTool('road');else if(k=='x')setTool('del');else if(k=='i')setMode('int');else if(k=='m')setMode('merge');else if(k=='escape'){from=null;dirty=1}});
+    const AR=['','S','L','R','LS','SR','LR','LSR'];
+    function lanes(k,d){mut(()=>{sel[k]=cl(sel[k]+d,0,5);if(!sel.f&&!sel.r)sel[k=='f'?'r':'f']=1});panel()}
+    function oneway(){mut(()=>{if(sel.r==0)sel.r=sel.f;else{sel.f=Math.max(1,sel.f);sel.r=0}});panel()}
+    function rev(){mut(()=>{const s=sel;[s.a,s.b]=[s.b,s.a];[s.f,s.r]=[s.r,s.f];[s.arr.a,s.arr.b]=[s.arr.b,s.arr.a];if(s.ac){s.ac.end^=1;s.ac.side=s.ac.side=='f'?'r':'f'}});panel()}
+    function straight(){mut(()=>{sel.c=mid(sel.a,sel.b);sel.cv=0})}
+    function cyc(e,i){mut(()=>{const a=sel.arr[e];a[i]=AR[(AR.indexOf(a[i]||'')+1)%AR.length]});panel()}
+    function panel(){const P=$('pn');if(!sel){P.style.display='none';return}P.style.display='block';const s=sel;
+     let h=`<h4>Road segment</h4><div>Forward lanes <button class=b onclick="lanes('f',-1)">&minus;</button> <b>${s.f}</b> <button class=b onclick="lanes('f',1)">+</button></div>
+     <div>Back lanes &nbsp;&nbsp;<button class=b onclick="lanes('r',-1)">&minus;</button> <b>${s.r}</b> <button class=b onclick="lanes('r',1)">+</button></div>
+     <div><button class=b onclick="oneway()">One-way / Two-way</button></div><div><button class=b onclick="rev()">Reverse</button> <button class=b onclick="straight()">Straighten</button></div>
+     <div style="opacity:.75">Lane counts differing from a neighbouring segment taper automatically.</div>`;
+     for(const e of['a','b']){if(s[e].d&&s[e].d.length>=3){const k=e=='a'?s.r:s.f;if(k)h+=`<div>Inbound arrows @ ${e=='a'?'start':'end'} (click to cycle)</div><div>`+Array.from({length:k},(_,i)=>`<button class=b onclick="cyc('${e}',${i})">${s.arr[e][i]||'auto'}</button>`).join(' ')+'</div>'}}
+     P.innerHTML=h}
+    function demo(){N=[];S=[];uid=1;const a=nn(-560,70),b=nn(-130,40),c=nn(250,30),d=nn(580,-70),x1=nn(-130,-300),x2=nn(-130,340);
+     mk(a,b,{f:2,r:2});const s2=mk(b,c,{f:3,r:2,c:{x:60,y:-30},cv:1});mk(c,d,{f:2,r:2});mk(x1,b,{f:2,r:2});mk(b,x2,{f:1,r:1});prep();
+     merge(nn(-10,330),s2,.5,30,140)}
+    try{const j=localStorage.getItem('rb1');j?des(j):demo()}catch(e){demo()}
+    prep();resize();setTool('road');setMode('int');
+    (function loop(){if(dirty){dirty=0;draw()}requestAnimationFrame(loop)})();
+    </script>
+    </body></html>

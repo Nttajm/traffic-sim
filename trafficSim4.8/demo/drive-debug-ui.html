@@ -1,0 +1,1500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drive debug UI · car details</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:search" content="Exact replica of trafficSim 4.8 drive-mode chip and right-side car details overlay. Centered car with toggles for sensor rings, UI details, and scenario presets.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ---- Tokens from trafficSim4.8/ui.css + sim-shell.css ---- */
+:root {
+  --field: #2a2e2b;
+  --bar: #151a17;
+  --bar-2: #1c221e;
+  --raised: #0f1311;
+  --hover: rgba(255, 255, 255, 0.06);
+  --ink: #eef3ee;
+  --ink-dim: #c4cec6;
+  --ink-faint: #8fa096;
+  --muted: #6c7c72;
+  --go: #6bab7e;
+  --warn: #c99a55;
+  --danger: #c96b5f;
+  --info: #6fa8c9;
+  --park: #3b6fb8;
+  --signal: #c9b25a;
+  --font: 'IBM Plex Sans', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --r: 2px;
+  --r-panel: 3px;
+
+  --ui-bg: var(--bar);
+  --ui-bg-strong: var(--bar-2);
+  --ui-bg-raised: var(--raised);
+  --ui-border: rgba(232, 238, 233, 0.16);
+  --ui-border-soft: rgba(232, 238, 233, 0.09);
+  --ui-radius: var(--r-panel);
+  --ui-radius-sm: var(--r);
+  --ui-text: var(--ink);
+  --ui-text-dim: var(--ink-dim);
+  --ui-muted: var(--ink-faint);
+  --ui-font: var(--font);
+  --ui-font-mono: var(--mono);
+  --ui-shadow: 0 12px 32px rgba(8, 12, 10, 0.42), 0 0 0 1px rgba(0, 0, 0, 0.18);
+  --acc-info: var(--info);
+  --acc-info-soft: rgba(111, 168, 201, 0.16);
+  --acc-warn: var(--warn);
+  --acc-warn-soft: rgba(201, 154, 85, 0.16);
+  --acc-danger: var(--danger);
+  --acc-danger-soft: rgba(201, 107, 95, 0.16);
+  --acc-signal: var(--signal);
+  --acc-signal-soft: rgba(201, 178, 90, 0.16);
+  --control-bg: rgba(0, 0, 0, 0.32);
+  --control-bg-hover: var(--hover);
+  --control-border: rgba(232, 238, 233, 0.18);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden;
+  font-family: var(--font); color: var(--ink);
+  background: #cfcfcf;
+  -webkit-font-smoothing: antialiased;
+}
+body {
+  background-image: radial-gradient(circle, #29292981 1px, transparent 1px);
+  background-size: 25px 25px;
+}
+
+canvas#world {
+  position: fixed; inset: 0;
+  width: 100%; height: 100%;
+  display: block;
+}
+
+/* ---- Drive HUD (ui.css .mode-chip + drive chip) ---- */
+#mode-chips {
+  position: fixed;
+  top: 18px; left: 50%;
+  transform: translateX(-50%);
+  z-index: 36;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+.mode-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bar-2);
+  border: 1px solid rgba(232,238,233,0.14);
+  border-radius: var(--r-panel);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.3);
+  font: 600 12px/1.2 var(--font);
+  color: var(--ink);
+}
+.mode-chip[hidden] { display: none; }
+.chip-dot {
+  width: 7px; height: 7px; border-radius: 0;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+.chip-dot.info { background: var(--info); }
+.chip-title {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--info);
+}
+.chip-meta {
+  color: var(--ink-faint);
+  font-weight: 500;
+  font-size: 11px;
+}
+
+#drive-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(8px);
+  background: var(--ui-bg-strong);
+  border: 1px solid rgba(201, 107, 95, 0.45);
+  border-radius: var(--ui-radius-sm);
+  padding: 0.5rem 1rem;
+  font-family: var(--ui-font);
+  font-size: 0.75rem;
+  color: #f1cec9;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 120;
+}
+#drive-toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ---- Car overlay (sim-shell.css #car-overlay) ---- */
+#car-overlay {
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  background: var(--ui-bg-strong);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  padding: 0.7rem 0.75rem 0.65rem;
+  font-family: var(--ui-font);
+  font-size: 0.7rem;
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow);
+  z-index: 115;
+  pointer-events: auto;
+  display: none;
+  width: 15.5rem;
+  max-width: calc(100vw - 1.75rem);
+  max-height: calc(100vh - 6rem);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,0.25) transparent;
+}
+#car-overlay.visible { display: block; }
+#car-overlay.follow-mode {
+  border-color: rgba(201, 178, 90, 0.55);
+  box-shadow: var(--ui-shadow);
+}
+#car-overlay .co-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+#car-overlay .co-id {
+  color: var(--acc-info);
+  font-family: var(--ui-font-mono);
+  font-weight: 600;
+  font-size: 0.75rem;
+  letter-spacing: 0.4px;
+}
+#car-overlay.follow-mode .co-id { color: var(--acc-signal); }
+#car-overlay .co-badge {
+  font-size: 9px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: var(--ui-radius-sm);
+  background: rgba(255,255,255,0.07);
+  color: #8a93a8;
+  flex-shrink: 0;
+}
+#car-overlay.follow-mode .co-badge { color: var(--acc-signal); background: var(--acc-signal-soft); }
+#car-overlay .co-status-block {
+  background: var(--ui-bg-raised);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: var(--ui-radius-sm);
+  padding: 7px 9px 8px;
+  margin-bottom: 8px;
+}
+#car-overlay .co-status-label {
+  font-size: 8.5px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: #6d778c;
+  margin-bottom: 3px;
+}
+#car-overlay .co-status-value {
+  color: #f4f7fc;
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+#car-overlay .co-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 10px;
+  margin-bottom: 6px;
+}
+#car-overlay .co-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+#car-overlay .co-metric .k {
+  font-size: 8.5px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: #6d778c;
+}
+#car-overlay .co-metric .v {
+  color: #f2f4f8;
+  font-family: var(--ui-font-mono);
+  font-weight: 600;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#car-overlay .co-metric.co-span { grid-column: 1 / -1; }
+#car-overlay .co-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  line-height: 1.45;
+  padding: 1px 0;
+}
+#car-overlay .co-row .k { color: #8a93a8; flex-shrink: 0; }
+#car-overlay .co-row .v {
+  color: #f2f4f8;
+  font-family: var(--ui-font-mono);
+  font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+}
+#car-overlay .co-debug { display: none; margin-top: 4px; }
+#car-overlay.debug-on .co-debug { display: block; }
+#car-overlay .co-section {
+  border: 1px solid var(--ui-border-soft);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg-raised);
+  margin-top: 6px;
+  overflow: hidden;
+}
+#car-overlay .co-section + .co-section { margin-top: 5px; }
+#car-overlay .co-section[open] {
+  background: var(--acc-info-soft);
+  border-color: rgba(111, 168, 201, 0.24);
+}
+#car-overlay .co-section.hot { border-color: rgba(201, 154, 85, 0.4); }
+#car-overlay .co-section.hot[open] { background: var(--acc-warn-soft); }
+#car-overlay .co-section > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.55px;
+  text-transform: uppercase;
+  color: var(--acc-info);
+}
+#car-overlay .co-section > summary::-webkit-details-marker { display: none; }
+#car-overlay .co-section > summary::before {
+  content: '';
+  width: 0; height: 0;
+  border-left: 4px solid var(--acc-info);
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  flex-shrink: 0;
+  transition: transform 0.12s ease;
+  opacity: 0.85;
+}
+#car-overlay .co-section[open] > summary::before { transform: rotate(90deg); }
+#car-overlay .co-section > summary:hover { background: rgba(255,255,255,0.04); }
+#car-overlay .co-sec-title { flex-shrink: 0; }
+#car-overlay .co-sec-brief {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #8a93a8;
+  max-width: 52%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+#car-overlay .co-section.hot .co-sec-brief { color: var(--acc-warn); }
+#car-overlay .co-section-body {
+  padding: 2px 8px 7px;
+  border-top: 1px solid var(--ui-border-soft);
+}
+#car-overlay .co-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 7px;
+}
+#car-overlay .co-tags:empty { display: none; margin: 0; }
+#car-overlay .co-tag {
+  font-size: 9.5px;
+  padding: 2px 6px;
+  border-radius: var(--ui-radius-sm);
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.08);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+#car-overlay .co-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 9px;
+}
+#car-overlay .co-actions .co-unfollow,
+#car-overlay .co-actions .co-control,
+#car-overlay .co-actions .co-delete {
+  flex: 1;
+  margin-top: 0;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 6px 8px;
+  cursor: pointer;
+  box-sizing: border-box;
+  border-radius: var(--ui-radius-sm);
+}
+#car-overlay .co-unfollow {
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  color: var(--ui-text-dim);
+}
+#car-overlay .co-unfollow:hover { background: var(--control-bg-hover); }
+#car-overlay .co-delete {
+  background: var(--acc-danger-soft);
+  border: 1px solid rgba(201, 107, 95, 0.4);
+  color: #e8b4ac;
+}
+#car-overlay .co-delete:hover { background: rgba(201, 107, 95, 0.28); }
+#car-overlay .co-control {
+  background: var(--acc-info-soft);
+  border: 1px solid rgba(111, 168, 201, 0.4);
+  color: #bfe0ee;
+}
+#car-overlay .co-control:hover { background: rgba(111, 168, 201, 0.26); }
+#car-overlay .co-control.active {
+  background: var(--acc-signal-soft);
+  border-color: rgba(201, 178, 90, 0.45);
+  color: var(--acc-signal);
+}
+#car-overlay .co-tip {
+  margin-top: 6px;
+  font-size: 9px;
+  color: #5c6578;
+  text-align: center;
+  line-height: 1.35;
+}
+#car-overlay .co-why-btn {
+  width: 100%;
+  margin-top: 7px;
+  background: var(--acc-warn-soft);
+  border: 1px solid rgba(201, 154, 85, 0.4);
+  border-radius: var(--ui-radius-sm);
+  color: #e2c090;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  padding: 6px 8px;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+#car-overlay .co-why-btn:hover { background: rgba(201, 154, 85, 0.26); }
+#car-overlay .co-why-btn.active {
+  background: rgba(201, 154, 85, 0.3);
+  border-color: rgba(201, 154, 85, 0.65);
+  color: #efd6ac;
+}
+#car-overlay .co-why {
+  display: none;
+  margin-top: 7px;
+  border: 1px solid rgba(201, 154, 85, 0.28);
+  border-radius: var(--ui-radius-sm);
+  background: rgba(201, 154, 85, 0.06);
+  padding: 7px 8px 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+#car-overlay.why-on .co-why { display: block; }
+#car-overlay .co-why-title {
+  font-size: 9px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: #e2c090;
+  font-weight: 700;
+  margin-bottom: 5px;
+}
+#car-overlay .co-why-verdict {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f4e6cc;
+  line-height: 1.35;
+  margin-bottom: 6px;
+  word-break: break-word;
+}
+#car-overlay .co-why-facts {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 7px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+#car-overlay .co-why-fact {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9.5px;
+  line-height: 1.35;
+}
+#car-overlay .co-why-fact .k { color: #8a93a8; flex-shrink: 0; }
+#car-overlay .co-why-fact .v { color: #e8ecf4; text-align: right; font-weight: 650; word-break: break-word; }
+#car-overlay .co-why-fact.alert .v { color: #e39a7a; }
+#car-overlay .co-why-sub {
+  font-size: 8.5px;
+  letter-spacing: 0.55px;
+  text-transform: uppercase;
+  color: #6d778c;
+  margin: 2px 0 4px;
+}
+#car-overlay .co-why-list { display: grid; gap: 3px; }
+#car-overlay .co-why-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  padding: 4px 6px;
+  border-radius: var(--ui-radius-sm);
+  background: rgba(0,0,0,0.18);
+  border: 1px solid rgba(255,255,255,0.05);
+  font-size: 9.5px;
+}
+#car-overlay .co-why-row.binding {
+  background: var(--acc-danger-soft);
+  border-color: rgba(201, 107, 95, 0.45);
+}
+#car-overlay .co-why-row .name { color: #c8d0e0; font-weight: 650; }
+#car-overlay .co-why-row.binding .name { color: #e8b4ac; }
+#car-overlay .co-why-row .spd {
+  color: #f2f4f8;
+  font-family: var(--ui-font-mono);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#car-overlay .co-why-row .st {
+  grid-column: 1 / -1;
+  color: #8a93a8;
+  font-size: 9px;
+}
+#car-overlay .co-why-row.binding .st { color: #e6bfb6; }
+#car-overlay .co-why-empty {
+  font-size: 9.5px;
+  color: #6d778c;
+  font-style: italic;
+}
+
+/* ---- Demo harness (toggles / scenarios) — not part of 4.8 chrome ---- */
+.demo-dock {
+  position: fixed;
+  top: 18px; left: 18px;
+  width: 220px;
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  z-index: 50;
+  background: var(--bar);
+  border: 1px solid rgba(232,238,233,0.14);
+  border-radius: var(--r-panel);
+  padding: 10px 10px 12px;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.3), 0 8px 20px rgba(0,0,0,.35);
+  font-size: 11px;
+  color: var(--ink-dim);
+  user-select: none;
+}
+.demo-dock h1 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.demo-dock .group {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(232,238,233,0.1);
+}
+.demo-dock .group-title {
+  font-size: 9px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.demo-dock .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0;
+}
+.demo-dock .row span { color: var(--ink-dim); }
+.chip.switch {
+  min-width: 36px;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: var(--r);
+  background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(232,238,233,0.14);
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+.chip.switch.on {
+  background: var(--sel-bg, rgba(255,255,255,0.1));
+  color: #fff;
+  border-color: rgba(238,243,238,0.35);
+}
+.demo-dock select {
+  width: 100%;
+  background: var(--raised);
+  border: 1px solid rgba(232,238,233,0.14);
+  color: var(--ink);
+  border-radius: var(--r);
+  padding: 6px 8px;
+  font: 500 12px/1.3 var(--font);
+  cursor: pointer;
+}
+.demo-dock .hint {
+  margin-top: 10px;
+  font-size: 10px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+</style>
+</head>
+<body>
+
+<canvas id="world"></canvas>
+
+<!-- Exact 4.8 drive-mode chip -->
+<div id="mode-chips">
+  <div id="drive-hud" class="mode-chip">
+    <span class="chip-dot info"></span>
+    <span class="chip-title">DRIVE</span>
+    <span class="chip-meta" id="drive-hud-meta">Following CAR #12 · click road to set destination</span>
+  </div>
+</div>
+
+<div id="drive-toast"></div>
+
+<!-- Exact 4.8 car details overlay -->
+<div id="car-overlay" class="visible follow-mode debug-on">
+  <div class="co-head">
+    <span class="co-id" id="co-id">CAR #12</span>
+    <span class="co-badge" id="co-badge">Following</span>
+  </div>
+  <div class="co-status-block">
+    <div class="co-status-label">Status</div>
+    <div class="co-status-value" id="co-status">Driving</div>
+  </div>
+  <div class="co-metrics">
+    <div class="co-metric">
+      <span class="k">Speed</span>
+      <span class="v" id="co-speed">28 u/s</span>
+    </div>
+    <div class="co-metric">
+      <span class="k">Target</span>
+      <span class="v" id="co-target">32 u/s</span>
+    </div>
+    <div class="co-metric">
+      <span class="k">ETA</span>
+      <span class="v" id="co-eta">1:42</span>
+    </div>
+    <div class="co-metric">
+      <span class="k">Left</span>
+      <span class="v" id="co-remaining">214 u</span>
+    </div>
+    <div class="co-metric co-span">
+      <span class="k">Lane change</span>
+      <span class="v" id="co-lc-brief">—</span>
+    </div>
+  </div>
+  <div class="co-tags" id="co-tags"></div>
+  <button type="button" class="co-why-btn" id="co-why-btn">Why is it doing this?</button>
+  <div class="co-why" id="co-why">
+    <div class="co-why-title">Why · live</div>
+    <div class="co-why-verdict" id="co-why-verdict">—</div>
+    <div class="co-why-facts" id="co-why-facts"></div>
+    <div class="co-why-sub">Speed caps (binding first)</div>
+    <div class="co-why-list" id="co-why-list"></div>
+  </div>
+  <div class="co-debug">
+    <details class="co-section" id="co-sec-sensors" open>
+      <summary>
+        <span class="co-sec-title">Sensors</span>
+        <span class="co-sec-brief" id="co-sensors-brief">—</span>
+      </summary>
+      <div class="co-section-body">
+        <div class="co-row"><span class="k">Caution</span><span class="v" id="co-caution">0.00</span></div>
+        <div class="co-row"><span class="k">Nearby</span><span class="v" id="co-nearby">0</span></div>
+        <div class="co-row"><span class="k">Lead</span><span class="v" id="co-lead">—</span></div>
+        <div class="co-row"><span class="k">Yielding for</span><span class="v" id="co-yield">—</span></div>
+        <div class="co-row"><span class="k">Safety</span><span class="v" id="co-safety">—</span></div>
+      </div>
+    </details>
+    <details class="co-section" id="co-sec-lc">
+      <summary>
+        <span class="co-sec-title">Lane change</span>
+        <span class="co-sec-brief" id="co-lc-sec-brief">idle</span>
+      </summary>
+      <div class="co-section-body">
+        <div class="co-row"><span class="k">Phase</span><span class="v" id="co-lc-phase">—</span></div>
+        <div class="co-row"><span class="k">Plan</span><span class="v" id="co-lc-plan">—</span></div>
+        <div class="co-row"><span class="k">Blinker</span><span class="v" id="co-lc-blinker">—</span></div>
+        <div class="co-row"><span class="k">Dist</span><span class="v" id="co-lc-dist">—</span></div>
+        <div class="co-row"><span class="k">Gap A / B</span><span class="v" id="co-lc-gap">—</span></div>
+        <div class="co-row"><span class="k">Decision</span><span class="v" id="co-lc-decision">—</span></div>
+        <div class="co-row"><span class="k">Wait / Force</span><span class="v" id="co-lc-wait">—</span></div>
+      </div>
+    </details>
+    <details class="co-section" id="co-sec-park">
+      <summary>
+        <span class="co-sec-title">Parking</span>
+        <span class="co-sec-brief" id="co-park-sec-brief">none</span>
+      </summary>
+      <div class="co-section-body">
+        <div class="co-row"><span class="k">Phase</span><span class="v" id="co-park-phase">—</span></div>
+        <div class="co-row"><span class="k">Spot</span><span class="v" id="co-park-spot">—</span></div>
+        <div class="co-row"><span class="k">Dist</span><span class="v" id="co-park-dist">—</span></div>
+        <div class="co-row"><span class="k">Blinker</span><span class="v" id="co-park-blinker">—</span></div>
+        <div class="co-row"><span class="k">Waiting for</span><span class="v" id="co-park-yield">—</span></div>
+      </div>
+    </details>
+  </div>
+  <div class="co-actions">
+    <button class="co-unfollow" id="co-unfollow" type="button">Unfollow</button>
+    <button class="co-control" id="co-control" type="button">Control car</button>
+    <button class="co-delete" id="co-delete" type="button" title="Delete this car (Del)">Delete</button>
+  </div>
+  <div class="co-tip" id="co-tip">click again to unfollow · Del to delete</div>
+</div>
+
+<aside class="demo-dock" id="demo-dock">
+  <h1>Drive debug UI</h1>
+  <div class="group" style="margin-top:0;padding-top:0;border-top:none">
+    <div class="group-title">Chrome</div>
+    <div class="row"><span>Drive chip</span><button type="button" class="chip switch on" data-tog="driveChip" aria-pressed="true">On</button></div>
+    <div class="row"><span>Car panel</span><button type="button" class="chip switch on" data-tog="carPanel" aria-pressed="true">On</button></div>
+    <div class="row"><span>Follow mode</span><button type="button" class="chip switch on" data-tog="follow" aria-pressed="true">On</button></div>
+    <div class="row"><span>Sensor rings</span><button type="button" class="chip switch on" data-tog="debugRings" aria-pressed="true">On</button></div>
+    <div class="row"><span>Why panel</span><button type="button" class="chip switch" data-tog="why" aria-pressed="false">Off</button></div>
+  </div>
+  <div class="group">
+    <div class="group-title">Sensor layers</div>
+    <div class="row"><span>Head cones</span><button type="button" class="chip switch on" data-tog="head" aria-pressed="true">On</button></div>
+    <div class="row"><span>Side cones</span><button type="button" class="chip switch on" data-tog="side" aria-pressed="true">On</button></div>
+    <div class="row"><span>Heat sectors</span><button type="button" class="chip switch on" data-tog="heat" aria-pressed="true">On</button></div>
+    <div class="row"><span>Gap hold</span><button type="button" class="chip switch on" data-tog="gap" aria-pressed="true">On</button></div>
+    <div class="row"><span>Nearby cars</span><button type="button" class="chip switch on" data-tog="nearby" aria-pressed="true">On</button></div>
+  </div>
+  <div class="group">
+    <div class="group-title">Scenario</div>
+    <select id="scenario">
+      <option value="cruise">Cruising</option>
+      <option value="follow" selected>Following lead</option>
+      <option value="yield">Yielding at stop</option>
+      <option value="lanechange">Lane change</option>
+      <option value="park">Parking</option>
+      <option value="caution">Head caution</option>
+      <option value="ror">Right on red</option>
+    </select>
+  </div>
+  <p class="hint">Exact #drive-hud + #car-overlay CSS/HTML from 4.8. Canvas shows the ego car and sensor overlays used by debug rings.</p>
+</aside>
+
+<script>
+/* Vehicle + sensor numbers match ALLIE_CONFIG in engine.js */
+const CFG = {
+  CAR_LENGTH: 5.6,
+  CAR_WIDTH: 2.6,
+  WHEELBASE: 3.4,
+  REAR_OVERHANG: 1.2,
+  SIDE_DETECT_RADIUS: 16,
+  SIDE_DETECT_CONE_DEG: 42,
+  HEAD_CONE_DEG: 38,
+  HEAD_RING_FAR: 48,
+  HEAD_RING_MID: 26,
+  HEAD_RING_NEAR: 13,
+  DETECT_FOLLOW_GAP: 5.5,
+  DETECT_RING_MID: 24
+};
+
+const canvas = document.getElementById('world');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, dpr = 1;
+const scale = 7.2; // px per world unit
+
+const state = {
+  driveChip: true,
+  carPanel: true,
+  follow: true,
+  debugRings: true,
+  why: false,
+  head: true,
+  side: true,
+  heat: true,
+  gap: true,
+  nearby: true,
+  scenario: 'follow',
+  controlling: false,
+  t: 0
+};
+
+const ego = {
+  id: 12,
+  x: 0, y: 0,
+  heading: -Math.PI / 2,
+  color: '#3a7bd5',
+  selected: true,
+  speed: 28,
+  brakeLit: false,
+  blinkerSide: null,
+  blinkerOn: false
+};
+
+let others = [];
+
+const SCENARIOS = {
+  cruise: {
+    meta: 'Click a road to set the pickup point',
+    status: 'Driving',
+    speed: 32, target: 32, eta: '0:58', left: '186 u',
+    lcBrief: '—',
+    tags: [{ text: 'Cruise', color: '#7CFF9A' }],
+    caution: '0.00', nearby: '0', lead: '—', yield: '—', safety: '—',
+    sensorsBrief: '0 near',
+    sensorsHot: false,
+    lc: null, park: null,
+    why: {
+      verdict: 'Holding cruise — corridor clear.',
+      facts: [
+        { k: 'Lead', v: 'none' },
+        { k: 'Signal', v: 'none' },
+        { k: 'Caution', v: '0.00' }
+      ],
+      caps: [
+        { name: 'Cruise', spd: '32', st: 'desired', binding: true },
+        { name: 'Curve', spd: '36', st: 'geometry' }
+      ]
+    },
+    cars: [],
+    blinker: null, brake: false, gapDist: 0
+  },
+  follow: {
+    meta: 'Following CAR #12 · click road to set destination',
+    status: 'Following',
+    speed: 22, target: 24, eta: '1:42', left: '214 u',
+    lcBrief: '—',
+    tags: [
+      { text: 'Following', color: '#7FD4FF' },
+      { text: 'Yield → #7 · lead', color: '#FF8888' }
+    ],
+    caution: '0.18', nearby: '2', lead: '#7 · 6.2 gap', yield: '#7 · follow', safety: '—',
+    sensorsBrief: 'lead #7 · caut 0.18',
+    sensorsHot: true,
+    lc: null, park: null,
+    why: {
+      verdict: 'Matching lead #7 — holding follow gap.',
+      facts: [
+        { k: 'Lead', v: '#7 · 6.2 u', alert: true },
+        { k: 'Follow gap', v: '5.5 u' },
+        { k: 'Caution', v: '0.18' }
+      ],
+      caps: [
+        { name: 'Lead follow', spd: '22', st: 'gap 6.2 · match', binding: true },
+        { name: 'Cruise', spd: '32', st: 'desired' },
+        { name: 'Head mid', spd: '26', st: 'easing' }
+      ]
+    },
+    cars: [
+      { id: 7, dx: 0, dy: -12, heading: -Math.PI / 2, color: '#c96b5f', heat: 0.85 },
+      { id: 19, dx: 7.5, dy: -4, heading: -Math.PI / 2, color: '#6bab7e', heat: 0.35 }
+    ],
+    blinker: null, brake: true, gapDist: 5.5
+  },
+  yield: {
+    meta: 'Stop · yielding for #3',
+    status: 'Yielding → #3 · stop',
+    speed: 0, target: 0, eta: '2:10', left: '198 u',
+    lcBrief: '—',
+    tags: [
+      { text: 'Stop sign', color: '#FF6B6B' },
+      { text: 'Yield → #3 · stop', color: '#FF8888' }
+    ],
+    caution: '0.42', nearby: '3', lead: '—', yield: '#3 · stop', safety: 'LOSE vs #3',
+    sensorsBrief: 'yield #3 · caut 0.42',
+    sensorsHot: true,
+    lc: null, park: null,
+    why: {
+      verdict: 'Holding stop — #3 has seniority.',
+      facts: [
+        { k: 'Stop', v: 'held 1.4 s', alert: true },
+        { k: 'Yield', v: '#3 · cross', alert: true },
+        { k: 'Safety', v: 'LOSE vs #3', alert: true }
+      ],
+      caps: [
+        { name: 'Stop hold', spd: '0', st: 'seniority', binding: true },
+        { name: 'Cruise', spd: '28', st: 'desired' }
+      ]
+    },
+    cars: [
+      { id: 3, dx: -14, dy: -8, heading: 0, color: '#c9b25a', heat: 0.7 },
+      { id: 8, dx: 16, dy: -2, heading: Math.PI, color: '#6fa8c9', heat: 0.4 },
+      { id: 21, dx: 5, dy: 10, heading: -Math.PI / 2, color: '#8a6a9a', heat: 0.2 }
+    ],
+    blinker: null, brake: true, gapDist: 0
+  },
+  lanechange: {
+    meta: 'Lane change · waiting for gap',
+    status: 'Waiting for gap',
+    speed: 18, target: 22, eta: '1:05', left: '140 u',
+    lcBrief: 'signal · left · L1→L0',
+    tags: [
+      { text: 'Blinker LEFT · L1→L0', color: '#FFB020' },
+      { text: 'Gap blocked', color: '#FF6B6B' },
+      { text: 'Waiting for gap', color: '#FFCC66' }
+    ],
+    caution: '0.12', nearby: '2', lead: '#15 · 18.0 gap', yield: '—', safety: '—',
+    sensorsBrief: 'lead #15 · 2 near',
+    sensorsHot: false,
+    lc: {
+      phase: 'signal', plan: 'L1→L0', blinker: 'LEFT', dist: '12.4 u',
+      gap: 'BLOCKED · A9.2(#15) / B4.1(#4)', decision: 'hold for gap',
+      wait: '2.8s', brief: 'signal · left'
+    },
+    park: null,
+    why: {
+      verdict: 'Blinker left — gap behind blocked by #4.',
+      facts: [
+        { k: 'Plan', v: 'L1 → L0' },
+        { k: 'Gap A', v: '9.2 u (#15)' },
+        { k: 'Gap B', v: '4.1 u (#4)', alert: true }
+      ],
+      caps: [
+        { name: 'LC wait', spd: '18', st: 'gap blocked', binding: true },
+        { name: 'Cruise', spd: '30', st: 'desired' }
+      ]
+    },
+    cars: [
+      { id: 15, dx: -4.2, dy: -16, heading: -Math.PI / 2, color: '#6bab7e', heat: 0.45 },
+      { id: 4, dx: -4.2, dy: 8, heading: -Math.PI / 2, color: '#c96b5f', heat: 0.55 }
+    ],
+    blinker: 'left', brake: false, gapDist: 0
+  },
+  park: {
+    meta: 'Parking · reverse into bay',
+    status: 'Parking · reverse1',
+    speed: 4, target: 3, eta: '0:12', left: '8 u',
+    lcBrief: '—',
+    tags: [
+      { text: 'Parking · reverse1', color: '#ffb020' },
+      { text: 'Pulling in to park', color: '#7fd4ff' }
+    ],
+    caution: '0.05', nearby: '1', lead: '—', yield: '—', safety: '—',
+    sensorsBrief: '1 near',
+    sensorsHot: false,
+    lc: null,
+    park: {
+      phase: 'reverse1', spot: 'bay#2[1]', dist: '3.8 u left on arc',
+      blinker: 'RIGHT', yield: '—', brief: 'reverse1'
+    },
+    why: {
+      verdict: 'Reversing into bay#2[1].',
+      facts: [
+        { k: 'Phase', v: 'reverse1' },
+        { k: 'Spot', v: 'bay#2[1]' },
+        { k: 'Arc left', v: '3.8 u' }
+      ],
+      caps: [
+        { name: 'Park reverse', spd: '4', st: 'arc track', binding: true }
+      ]
+    },
+    cars: [
+      { id: 9, dx: 6, dy: 2, heading: -Math.PI / 2, color: '#95a5a6', heat: 0.15 }
+    ],
+    blinker: 'right', brake: false, gapDist: 0
+  },
+  caution: {
+    meta: 'Head caution · easing',
+    status: 'Head caution',
+    speed: 14, target: 16, eta: '1:20', left: '160 u',
+    lcBrief: '—',
+    tags: [
+      { text: 'Head caution', color: '#FF9F43' },
+      { text: 'Side caution', color: '#FFB347' }
+    ],
+    caution: '0.64', nearby: '3', lead: '#11 · 14.8 gap', yield: '—', safety: '—',
+    sensorsBrief: 'lead #11 · caut 0.64',
+    sensorsHot: true,
+    lc: null, park: null,
+    why: {
+      verdict: 'Near-ring heat — firm ease toward crawl.',
+      facts: [
+        { k: 'Head near', v: 'active', alert: true },
+        { k: 'Caution', v: '0.64', alert: true },
+        { k: 'Lead', v: '#11 · 14.8 u' }
+      ],
+      caps: [
+        { name: 'Head near', spd: '8', st: 'near ring', binding: true },
+        { name: 'Lead', spd: '16', st: 'mid ring' },
+        { name: 'Cruise', spd: '30', st: 'desired' }
+      ]
+    },
+    cars: [
+      { id: 11, dx: 1.2, dy: -18, heading: -Math.PI / 2, color: '#c99a55', heat: 0.9 },
+      { id: 16, dx: -6, dy: -6, heading: -Math.PI / 2, color: '#6fa8c9', heat: 0.5 },
+      { id: 22, dx: 8, dy: -3, heading: -Math.PI / 2, color: '#6bab7e', heat: 0.3 }
+    ],
+    blinker: null, brake: true, gapDist: 0
+  },
+  ror: {
+    meta: 'Right on red · looking both ways',
+    status: 'Yielding right on red → #5 · cross',
+    speed: 0, target: 3, eta: '1:55', left: '205 u',
+    lcBrief: '—',
+    tags: [
+      { text: 'Right on red', color: '#FFAA66' },
+      { text: 'Looking both ways', color: '#7fd4ff' },
+      { text: 'Yield → #5 · cross', color: '#FF8888' }
+    ],
+    caution: '0.55', nearby: '2', lead: '—', yield: '#5 · cross', safety: '—',
+    sensorsBrief: 'yield #5 · caut 0.55',
+    sensorsHot: true,
+    lc: null, park: null,
+    why: {
+      verdict: 'ROR clear check — cross traffic #5 too close.',
+      facts: [
+        { k: 'ROR', v: 'looking', alert: true },
+        { k: 'Cross', v: '#5 · TTC 2.1 s', alert: true },
+        { k: 'Hold', v: '0.35 s clear needed' }
+      ],
+      caps: [
+        { name: 'ROR yield', spd: '0', st: 'cross clear', binding: true },
+        { name: 'Creep', spd: '3.2', st: 'after clear' }
+      ]
+    },
+    cars: [
+      { id: 5, dx: -18, dy: -6, heading: 0, color: '#ef5555', heat: 0.75 },
+      { id: 14, dx: 2, dy: -22, heading: -Math.PI / 2, color: '#6fa8c9', heat: 0.25 }
+    ],
+    blinker: 'right', brake: true, gapDist: 0
+  }
+};
+
+function setText(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function roundRect(c, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  if (typeof c.roundRect === 'function') {
+    c.roundRect(x, y, w, h, rr);
+  } else {
+    c.moveTo(x + rr, y);
+    c.arcTo(x + w, y, x + w, y + h, rr);
+    c.arcTo(x + w, y + h, x, y + h, rr);
+    c.arcTo(x, y + h, x, y, rr);
+    c.arcTo(x, y, x + w, y, rr);
+    c.closePath();
+  }
+}
+
+function heatColor(t, alpha) {
+  t = Math.max(0, Math.min(1, t));
+  const r = Math.round(40 + t * 215);
+  const g = Math.round(200 - t * 160);
+  const b = Math.round(255 - t * 200);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.floor(W * dpr);
+  canvas.height = Math.floor(H * dpr);
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function w2s(x, y) {
+  return { x: W / 2 + x * scale, y: H / 2 + y * scale };
+}
+
+function drawCarBody(car, worldX, worldY) {
+  const L = CFG.CAR_LENGTH, Ww = CFG.CAR_WIDTH;
+  const rearX = -CFG.REAR_OVERHANG;
+  const p = w2s(worldX, worldY);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(car.heading);
+  ctx.scale(scale, scale);
+
+  if (car.selected) {
+    roundRect(ctx, rearX - 0.55, -Ww / 2 - 0.55, L + 1.1, Ww + 1.1, 1.1);
+    ctx.strokeStyle = '#7fd4ff';
+    ctx.lineWidth = 0.55;
+    ctx.setLineDash([1.6, 1.1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  roundRect(ctx, rearX, -Ww / 2, L, Ww, 0.9);
+  ctx.fillStyle = car.color || '#888';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+  ctx.lineWidth = 0.18;
+  ctx.stroke();
+
+  roundRect(ctx, CFG.WHEELBASE * 0.32, -Ww / 2 + 0.35, CFG.WHEELBASE * 0.42, Ww - 0.7, 0.4);
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.fill();
+
+  const brakeAlpha = car.brakeLit ? 0.95 : 0.15;
+  ctx.fillStyle = '#ff3b3b';
+  [-1, 1].forEach(side => {
+    ctx.globalAlpha = brakeAlpha;
+    roundRect(ctx, rearX - 0.05, side * (Ww / 2 - 0.55) - 0.3, 0.55, 0.6, 0.15);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+
+  const frontX = rearX + L - 0.7;
+  const leftBlink = car.blinkerSide === 'left' && car.blinkerOn;
+  const rightBlink = car.blinkerSide === 'right' && car.blinkerOn;
+  ['left', 'right'].forEach(side => {
+    const sign = side === 'left' ? -1 : 1;
+    const on = side === 'left' ? leftBlink : rightBlink;
+    ctx.globalAlpha = on ? 0.98 : 0.08;
+    roundRect(ctx, frontX, sign * (Ww / 2 - 0.5) - 0.28, 0.62, 0.56, 0.14);
+    ctx.fillStyle = '#ffb020';
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+function drawSensorRings() {
+  if (!state.debugRings) return;
+  const center = { x: ego.x, y: ego.y };
+  const headHalf = (CFG.HEAD_CONE_DEG * Math.PI / 180) * 0.5;
+  const halfCone = (CFG.SIDE_DETECT_CONE_DEG * Math.PI / 180) * 0.5;
+  const heading = ego.heading;
+
+  if (state.head) {
+    const headRings = [
+      { r: CFG.HEAD_RING_FAR, fill: 'rgba(120,210,255,0.06)', stroke: 'rgba(120,210,255,0.45)' },
+      { r: CFG.HEAD_RING_MID, fill: 'rgba(255,190,70,0.08)', stroke: 'rgba(255,180,60,0.55)' },
+      { r: CFG.HEAD_RING_NEAR, fill: 'rgba(255,80,60,0.10)', stroke: 'rgba(255,90,70,0.7)' }
+    ];
+    for (const ring of headRings) {
+      const a0 = heading - headHalf;
+      const a1 = heading + headHalf;
+      const o = w2s(center.x, center.y);
+      ctx.beginPath();
+      ctx.moveTo(o.x, o.y);
+      const p0 = w2s(center.x + Math.cos(a0) * ring.r, center.y + Math.sin(a0) * ring.r);
+      ctx.lineTo(p0.x, p0.y);
+      ctx.arc(o.x, o.y, ring.r * scale, a0, a1, false);
+      ctx.closePath();
+      ctx.fillStyle = ring.fill;
+      ctx.fill();
+      ctx.strokeStyle = ring.stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    [-headHalf, headHalf].forEach(ang => {
+      const o = w2s(center.x, center.y);
+      const e = w2s(
+        center.x + Math.cos(heading + ang) * CFG.HEAD_RING_FAR,
+        center.y + Math.sin(heading + ang) * CFG.HEAD_RING_FAR
+      );
+      ctx.beginPath();
+      ctx.moveTo(o.x, o.y);
+      ctx.lineTo(e.x, e.y);
+      ctx.strokeStyle = 'rgba(120,210,255,0.75)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    });
+  }
+
+  if (state.side) {
+    const radius = CFG.SIDE_DETECT_RADIUS;
+    [-halfCone, halfCone].forEach(ang => {
+      const o = w2s(center.x, center.y);
+      const e = w2s(
+        center.x + Math.cos(heading + ang) * radius,
+        center.y + Math.sin(heading + ang) * radius
+      );
+      ctx.beginPath();
+      ctx.moveTo(o.x, o.y);
+      ctx.lineTo(e.x, e.y);
+      ctx.strokeStyle = 'rgba(255,180,60,0.45)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    });
+  }
+
+  if (state.heat && others.length) {
+    const radius = CFG.SIDE_DETECT_RADIUS;
+    const SECTORS = 16;
+    for (let s = 0; s < SECTORS; s++) {
+      const a0 = -Math.PI + (s / SECTORS) * Math.PI * 2;
+      const a1 = -Math.PI + ((s + 1) / SECTORS) * Math.PI * 2;
+      const mid = (a0 + a1) * 0.5;
+      let bestHeat = 0;
+      for (const n of others) {
+        const bearing = Math.atan2(n.y - center.y, n.x - center.x) - heading;
+        let dAng = bearing - mid;
+        while (dAng > Math.PI) dAng -= Math.PI * 2;
+        while (dAng < -Math.PI) dAng += Math.PI * 2;
+        if (Math.abs(dAng) < (Math.PI / SECTORS) * 1.15 && n.heat > bestHeat) bestHeat = n.heat;
+      }
+      if (bestHeat < 0.08) continue;
+      const inner = radius * 0.35;
+      const outer = radius * (0.75 + bestHeat * 0.25);
+      const pts = [
+        w2s(center.x + Math.cos(heading + a0) * inner, center.y + Math.sin(heading + a0) * inner),
+        w2s(center.x + Math.cos(heading + a0) * outer, center.y + Math.sin(heading + a0) * outer),
+        w2s(center.x + Math.cos(heading + a1) * outer, center.y + Math.sin(heading + a1) * outer),
+        w2s(center.x + Math.cos(heading + a1) * inner, center.y + Math.sin(heading + a1) * inner)
+      ];
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < 4; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.closePath();
+      ctx.fillStyle = heatColor(bestHeat, 0.14 + bestHeat * 0.32);
+      ctx.fill();
+      ctx.strokeStyle = heatColor(bestHeat, 0.45);
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+  }
+
+  if (state.gap) {
+    const sc = SCENARIOS[state.scenario];
+    if (sc.gapDist > 0) {
+      const cosH = Math.cos(heading), sinH = Math.sin(heading);
+      const rx = -sinH, ry = cosH;
+      const halfW = CFG.CAR_WIDTH * 0.42;
+      const nose = CFG.CAR_LENGTH - CFG.REAR_OVERHANG;
+      const fx = ego.x + cosH * nose;
+      const fy = ego.y + sinH * nose;
+      const dist = sc.gapDist;
+      const ex = fx + cosH * dist;
+      const ey = fy + sinH * dist;
+      const corners = [
+        w2s(fx + rx * halfW, fy + ry * halfW),
+        w2s(ex + rx * halfW, ey + ry * halfW),
+        w2s(ex - rx * halfW, ey - ry * halfW),
+        w2s(fx - rx * halfW, fy - ry * halfW)
+      ];
+      ctx.beginPath();
+      ctx.moveTo(corners[0].x, corners[0].y);
+      for (let i = 1; i < 4; i++) ctx.lineTo(corners[i].x, corners[i].y);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255,180,60,0.14)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,190,70,0.9)';
+      ctx.lineWidth = 1.5;
+      const a = w2s(ex + rx * (halfW + 0.35), ey + ry * (halfW + 0.35));
+      const b = w2s(ex - rx * (halfW + 0.35), ey - ry * (halfW + 0.35));
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+  }
+}
+
+function drawRoadMark() {
+  const o = w2s(0, 0);
+  const laneW = 3.6 * scale;
+  ctx.save();
+  ctx.translate(o.x, o.y);
+  ctx.rotate(ego.heading + Math.PI / 2);
+  ctx.fillStyle = '#3a3a3a';
+  ctx.fillRect(-laneW * 1.15, -H, laneW * 2.3, H * 2);
+  ctx.strokeStyle = 'rgba(212,184,74,0.85)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([10, 12]);
+  ctx.beginPath();
+  ctx.moveTo(0, -H);
+  ctx.lineTo(0, H);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-laneW, -H); ctx.lineTo(-laneW, H);
+  ctx.moveTo(laneW, -H); ctx.lineTo(laneW, H);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function render() {
+  ctx.clearRect(0, 0, W, H);
+  drawRoadMark();
+  drawSensorRings();
+
+  if (state.nearby || state.debugRings) {
+    for (const o of others) {
+      if (!state.nearby && state.debugRings) {
+        // still draw bodies lightly when rings on
+      }
+      drawCarBody(o, o.x, o.y);
+      if (state.debugRings && state.nearby) {
+        const p = w2s(o.x, o.y);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(CFG.CAR_LENGTH, CFG.CAR_WIDTH) * scale * 0.55, 0, Math.PI * 2);
+        ctx.strokeStyle = heatColor(o.heat || 0.4, 0.85);
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+  } else {
+    for (const o of others) drawCarBody(o, o.x, o.y);
+  }
+
+  drawCarBody(ego, ego.x, ego.y);
+}
+
+function applyTags(tags) {
+  const el = document.getElementById('co-tags');
+  el.textContent = '';
+  for (const tag of tags) {
+    const span = document.createElement('span');
+    span.className = 'co-tag';
+    span.textContent = tag.text;
+    span.style.color = tag.color;
+    span.style.borderColor = tag.color + '44';
+    span.style.background = tag.color + '18';
+    el.appendChild(span);
+  }
+}
+
+function applyWhy(why) {
+  setText('co-why-verdict', why.verdict);
+  const facts = document.getElementById('co-why-facts');
+  facts.textContent = '';
+  for (const f of why.facts) {
+    const row = document.createElement('div');
+    row.className = 'co-why-fact' + (f.alert ? ' alert' : '');
+    row.innerHTML = `<span class="k">${f.k}</span><span class="v">${f.v}</span>`;
+    facts.appendChild(row);
+  }
+  const list = document.getElementById('co-why-list');
+  list.textContent = '';
+  for (const c of why.caps) {
+    const row = document.createElement('div');
+    row.className = 'co-why-row' + (c.binding ? ' binding' : '');
+    row.innerHTML = `<span class="name">${c.name}</span><span class="spd">${c.spd} u/s</span><span class="st">${c.st}</span>`;
+    list.appendChild(row);
+  }
+}
+
+function applyScenario(key) {
+  state.scenario = key;
+  const sc = SCENARIOS[key];
+  setText('drive-hud-meta', sc.meta);
+  setText('co-status', sc.status);
+  setText('co-speed', sc.speed + ' u/s');
+  setText('co-target', sc.target + ' u/s');
+  setText('co-eta', sc.eta);
+  setText('co-remaining', sc.left);
+  setText('co-lc-brief', sc.lcBrief);
+  setText('co-caution', sc.caution);
+  setText('co-nearby', sc.nearby);
+  setText('co-lead', sc.lead);
+  setText('co-yield', sc.yield);
+  setText('co-safety', sc.safety);
+  setText('co-sensors-brief', sc.sensorsBrief);
+
+  const secSensors = document.getElementById('co-sec-sensors');
+  secSensors.classList.toggle('hot', !!sc.sensorsHot);
+  if (sc.sensorsHot) secSensors.open = true;
+
+  const secLc = document.getElementById('co-sec-lc');
+  if (sc.lc) {
+    secLc.open = true;
+    secLc.classList.add('hot');
+    setText('co-lc-phase', sc.lc.phase);
+    setText('co-lc-plan', sc.lc.plan);
+    setText('co-lc-blinker', sc.lc.blinker);
+    setText('co-lc-dist', sc.lc.dist);
+    setText('co-lc-gap', sc.lc.gap);
+    setText('co-lc-decision', sc.lc.decision);
+    setText('co-lc-wait', sc.lc.wait);
+    setText('co-lc-sec-brief', sc.lc.brief);
+  } else {
+    secLc.open = false;
+    secLc.classList.remove('hot');
+    setText('co-lc-phase', 'none');
+    setText('co-lc-plan', 'stay in lane');
+    setText('co-lc-blinker', 'off');
+    setText('co-lc-dist', '—');
+    setText('co-lc-gap', '—');
+    setText('co-lc-decision', '—');
+    setText('co-lc-wait', '—');
+    setText('co-lc-sec-brief', 'idle');
+  }
+
+  const secPark = document.getElementById('co-sec-park');
+  if (sc.park) {
+    secPark.open = true;
+    secPark.classList.add('hot');
+    setText('co-park-phase', sc.park.phase);
+    setText('co-park-spot', sc.park.spot);
+    setText('co-park-dist', sc.park.dist);
+    setText('co-park-blinker', sc.park.blinker);
+    setText('co-park-yield', sc.park.yield);
+    setText('co-park-sec-brief', sc.park.brief);
+  } else {
+    secPark.open = false;
+    secPark.classList.remove('hot');
+    setText('co-park-phase', 'none');
+    setText('co-park-spot', '—');
+    setText('co-park-dist', '—');
+    setText('co-park-blinker', 'off');
+    setText('co-park-yield', '—');
+    setText('co-park-sec-brief', 'none');
+  }
+
+  applyTags(sc.tags);
+  applyWhy(sc.why);
+
+  ego.speed = sc.speed;
+  ego.brakeLit = !!sc.brake;
+  ego.blinkerSide = sc.blinker;
+  others = sc.cars.map(c => ({
+    id: c.id,
+    x: c.dx,
+    y: c.dy,
+    heading: c.heading,
+    color: c.color,
+    heat: c.heat,
+    selected: false,
+    brakeLit: false,
+    blinkerSide: null,
+    blinkerOn: false
+  }));
+
+  syncChrome();
+  render();
+}
+
+function syncChrome() {
+  const hud = document.getElementById('drive-hud');
+  const overlay = document.getElementById('car-overlay');
+  hud.hidden = !state.driveChip;
+  overlay.classList.toggle('visible', state.carPanel);
+  overlay.classList.toggle('follow-mode', state.follow);
+  overlay.classList.toggle('debug-on', state.debugRings);
+  overlay.classList.toggle('why-on', state.why);
+
+  const badge = document.getElementById('co-badge');
+  const tip = document.getElementById('co-tip');
+  const unfollow = document.getElementById('co-unfollow');
+  const control = document.getElementById('co-control');
+  const whyBtn = document.getElementById('co-why-btn');
+
+  if (state.controlling) {
+    badge.textContent = 'Controlling';
+    tip.textContent = 'use control pad · Release to hand back to AI';
+    control.textContent = 'Release';
+    control.classList.add('active');
+  } else if (state.follow) {
+    badge.textContent = 'Following';
+    tip.textContent = 'click again to unfollow · Del to delete';
+    control.textContent = 'Control car';
+    control.classList.remove('active');
+  } else {
+    badge.textContent = 'Inspect';
+    tip.textContent = 'click to follow';
+    control.style.display = 'none';
+  }
+  unfollow.style.display = state.follow ? '' : 'none';
+  control.style.display = state.follow ? '' : 'none';
+  whyBtn.classList.toggle('active', state.why);
+  whyBtn.textContent = state.why ? 'Hide why' : 'Why is it doing this?';
+
+  if (!state.follow && !state.controlling) {
+    document.getElementById('co-id').style.color = '';
+  }
+}
+
+function wireToggles() {
+  document.querySelectorAll('[data-tog]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.tog;
+      state[key] = !state[key];
+      btn.classList.toggle('on', state[key]);
+      btn.setAttribute('aria-pressed', state[key] ? 'true' : 'false');
+      btn.textContent = state[key] ? 'On' : 'Off';
+      syncChrome();
+      render();
+    });
+  });
+
+  document.getElementById('scenario').addEventListener('change', e => {
+    applyScenario(e.target.value);
+  });
+
+  document.getElementById('co-why-btn').addEventListener('click', () => {
+    state.why = !state.why;
+    const btn = document.querySelector('[data-tog="why"]');
+    if (btn) {
+      btn.classList.toggle('on', state.why);
+      btn.setAttribute('aria-pressed', state.why ? 'true' : 'false');
+      btn.textContent = state.why ? 'On' : 'Off';
+    }
+    syncChrome();
+  });
+
+  document.getElementById('co-control').addEventListener('click', () => {
+    if (!state.follow) return;
+    state.controlling = !state.controlling;
+    syncChrome();
+  });
+
+  document.getElementById('co-unfollow').addEventListener('click', () => {
+    state.follow = false;
+    state.controlling = false;
+    const btn = document.querySelector('[data-tog="follow"]');
+    if (btn) {
+      btn.classList.remove('on');
+      btn.setAttribute('aria-pressed', 'false');
+      btn.textContent = 'Off';
+    }
+    syncChrome();
+  });
+}
+
+function tick(now) {
+  state.t = now / 1000;
+  const sc = SCENARIOS[state.scenario];
+  if (sc.blinker) {
+    ego.blinkerOn = Math.floor(state.t * 2.2) % 2 === 0;
+  } else {
+    ego.blinkerOn = false;
+  }
+  render();
+  requestAnimationFrame(tick);
+}
+
+window.addEventListener('resize', () => { resize(); render(); });
+resize();
+wireToggles();
+applyScenario('follow');
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toolbar Silhouette</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background: #c9c9c9;
+    background-image: radial-gradient(circle, #858585 1.5px, transparent 1.7px);
+    background-size: 50px 50px;
+    background-position: 32px 42px;
+  }
+  .toolbar-wrap {
+    position: fixed;
+    inset: auto 0 0;
+    height: 264px;
+  }
+  .toolbar {
+    position: absolute;
+    inset: 0;
+    background: #111713;
+    clip-path: url(#toolbar-shape);
+  }
+  @media (max-height: 400px) { .toolbar-wrap { height: 52vh; } }
+</style>
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+  <defs>
+    <clipPath id="toolbar-shape" clipPathUnits="objectBoundingBox">
+      <path d="
+        M 0,0.455
+        L 0.075,0.455
+        C 0.090,0.455 0.095,0.425 0.102,0.385
+        C 0.110,0.345 0.120,0.335 0.139,0.335
+        L 0.165,0.335
+        C 0.180,0.335 0.184,0.305 0.190,0.245
+        C 0.200,0.115 0.210,0 0.235,0
+        L 0.805,0
+        C 0.830,0 0.840,0.055 0.850,0.190
+        C 0.860,0.330 0.870,0.455 0.890,0.455
+        L 1,0.455
+        L 1,1 L 0,1 Z" />
+    </clipPath>
+  </defs>
+</svg>
+<div class="toolbar-wrap"><div class="toolbar"></div></div>
+</body>
+</html>

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bump Panel</title>
+<meta name="claude:search" content="A game-style bottom toolbar panel with a raised center bump that has smooth curved shoulders. Dark bar over a dotted grey canvas. Click the canvas or press B to collapse and expand the bump. Resembles a city-builder road tool palette.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  :root {
+    --canvas: #d0d0d0;
+    --dot: #fff;
+    --panel: #151c1a;
+    --panel-deep: #101614;
+    --line: #fff;
+    --bump-h: 120px;
+    --bar-h: 144px;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --canvas: #2a2d2c; --dot: #555a58; --panel: #151c1a; --panel-deep: #0c110f; }
+  }
+  :root[data-theme="dark"] { --canvas: #2a2d2c; --dot: #555a58; --panel: #151c1a; --panel-deep: #0c110f; }
+  html { scroll-padding-top: env(safe-area-inset-top, 0px); height: 100%; }
+  body {
+    margin: 0; height: 100%; overflow: hidden;
+    background-color: var(--canvas);
+    background-image: radial-gradient(var(--dot) 1.5px, transparent 1.6px);
+    background-size: 50px 50px;
+    font-family: system-ui, sans-serif;
+  }
+  .dock {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    height: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(var(--panel) 0, var(--panel) 88px, var(--panel-deep) 88px);
+    background: var(--panel);
+  }
+  .dock::after { /* darker lower strip */
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 56px;
+    background: var(--panel-deep);
+  }
+  .bump {
+    position: absolute; left: 50%; bottom: calc(100% - 1px);
+    width: min(1280px, 100vw); height: var(--bump-h);
+    transform: translateX(-50%); transform-origin: bottom center;
+    transition: transform .35s cubic-bezier(.3,.9,.3,1), opacity .35s;
+  }
+  .bump svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .bump path { fill: var(--panel); }
+  .stud { position: absolute; left: 0; bottom: 0; width: 40.6%; height: 165px; z-index: 0; }
+  .stud svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .stud path { fill: var(--panel); }
+  .bump > svg { z-index: 1; }
+  .bump .content { z-index: 2; position: absolute; inset: 0; /* put your items here */ }
+  .dock.collapsed .bump { transform: translateX(-50%) translateY(calc(var(--bump-h) - 1px)); opacity: 0; }
+  .divider { position: absolute; left: calc(50% - 640px + 187px); bottom: 0; width: 2px; height: 120px; background: var(--line); opacity: .9; }
+  @media (max-width: 1280px) { .divider { display: none; } }
+  .hint { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); font-size: 13px; color: #555; background: rgba(255,255,255,.7); padding: 6px 12px; border-radius: 999px; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .hint { color: #ccc; background: rgba(0,0,0,.4); } }
+</style>
+</head>
+<body>
+<div class="hint">Click the canvas (or press B) to toggle the bump</div>
+
+<div class="dock" id="dock">
+  <div class="bump">
+    <div class="stud">
+      <svg viewBox="0 0 520 165" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 165 C34 152 50 104 70 66 C84 36 100 0 148 0 L226 0 C282 0 292 45 352 45 L520 45 L520 165 Z"/>
+      </svg>
+    </div>
+    <svg viewBox="0 0 1280 120" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 120 C34 108 48 62 66 34 C78 12 90 0 122 0 L1158 0 C1190 0 1202 12 1214 34 C1232 62 1246 108 1280 120 Z"/>
+    </svg>
+    <div class="content"></div>
+  </div>
+</div>
+
+<script>
+  const dock = document.getElementById('dock');
+  const toggle = () => dock.classList.toggle('collapsed');
+  document.body.addEventListener('click', e => { if (!dock.contains(e.target)) toggle(); });
+  addEventListener('keydown', e => { if (e.key.toLowerCase() === 'b') toggle(); });
+</script>
+</body>
+</html>

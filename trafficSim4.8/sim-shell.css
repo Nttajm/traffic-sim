@@ -1,0 +1,1326 @@
+/* sim-shell.css — board, overlays, maps; mock tokens + legacy aliases */
+:root {
+  /* legacy aliases used by engine/modules & remaining overlay CSS */
+  --ui-bg: var(--bar);
+  --ui-bg-strong: var(--bar-2);
+  --ui-bg-soft: var(--bar);
+  --ui-bg-raised: var(--raised);
+  --ui-border: rgba(232, 238, 233, 0.16);
+  --ui-border-soft: rgba(232, 238, 233, 0.09);
+  --ui-border-strong: rgba(232, 238, 233, 0.28);
+  --ui-divider: rgba(232, 238, 233, 0.12);
+  --ui-radius: var(--r-panel);
+  --ui-radius-sm: var(--r);
+  --ui-radius-ctl: var(--r);
+  --ui-radius-lg: 4px;
+  --ui-text: var(--ink);
+  --ui-text-dim: var(--ink-dim);
+  --ui-muted: var(--ink-faint);
+  --ui-faint: var(--muted);
+  --ui-font: var(--font);
+  --ui-font-mono: var(--mono);
+  --ui-shadow: 0 12px 32px rgba(8, 12, 10, 0.42), 0 0 0 1px rgba(0, 0, 0, 0.18);
+  --ui-shadow-sm: 0 4px 12px rgba(8, 12, 10, 0.32);
+  --acc-info: var(--info);
+  --acc-info-soft: rgba(111, 168, 201, 0.16);
+  --acc-go: var(--go);
+  --acc-go-soft: rgba(107, 171, 126, 0.16);
+  --acc-warn: var(--warn);
+  --acc-warn-soft: rgba(201, 154, 85, 0.16);
+  --acc-danger: var(--danger);
+  --acc-danger-soft: rgba(201, 107, 95, 0.16);
+  --acc-signal: var(--signal);
+  --acc-signal-soft: rgba(201, 178, 90, 0.16);
+  --control-bg: rgba(0, 0, 0, 0.32);
+  --control-bg-hover: var(--hover);
+  --control-border: rgba(232, 238, 233, 0.18);
+  --control-border-hover: rgba(232, 238, 233, 0.32);
+  --enter: #2ecc71;
+  --exit: #ef5555;
+  --straight: #3fa7ff;
+  --left-turn: #b98bff;
+  --right-turn: #ff9d4d;
+  --uturn: #ff5d9e;
+  --node-label: #39ff14;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  font-family: var(--font);
+  background: var(--field);
+}
+
+/* Hide mock field placeholder — board is the canvas host */
+.field { display: none !important; }
+
+    .board {
+      width: 100vw;
+      height: 100vh;
+      position: relative;
+      background: #cfcfcf;
+      cursor: crosshair;
+      background-image:
+        radial-gradient(circle, #29292981 1px, transparent 1px);
+      background-size: 25px 25px;
+      background-position: 0 0;
+    }
+    .board.panning { cursor: grabbing; }
+    .board.space-pan { cursor: grab; }
+    .board.node-dragging { cursor: grabbing !important; }
+    .board.node-dragging * { cursor: grabbing !important; }
+    .board.edge-end-dragging { cursor: grabbing !important; }
+    .board.edge-end-dragging * { cursor: grabbing !important; }
+    .board.approach-dragging { cursor: ns-resize !important; }
+    .board.approach-dragging * { cursor: ns-resize !important; }
+    .board.building {
+      cursor: crosshair;
+      box-shadow: inset 0 0 0 3px rgba(46, 204, 113, 0.55);
+    }
+    .board.build-mode {
+      cursor: crosshair;
+      box-shadow: inset 0 0 0 3px rgba(46, 204, 113, 0.45);
+    }
+    .board.delete-mode {
+      cursor: not-allowed;
+      box-shadow: inset 0 0 0 3px rgba(231, 76, 60, 0.5);
+    }
+    .board.upgrade-mode {
+      cursor: pointer;
+      box-shadow: inset 0 0 0 3px rgba(241, 196, 15, 0.55);
+    }
+    /* Shared chrome for every transient "mode" status strip (build / delete /
+       upgrade / drive / ref-overlay / zone / parking …). One consistent
+       rectangular sage panel; only a small accent dot + label tint carry
+       the per-mode meaning, instead of a differently-glowing border each. */
+    kbd {
+      display: inline-block;
+      padding: 0.0625rem 0.4375rem;
+      border: 1px solid var(--ui-border-strong);
+      border-radius: var(--ui-radius-sm);
+      background: rgba(0, 0, 0, 0.16);
+      font-family: var(--ui-font-mono);
+      font-size: 0.6875rem;
+      color: var(--ui-text-dim);
+    }
+    #build-hud, #delete-hud, #upgrade-hud {
+      position: fixed;
+      top: 64px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ui-bg);
+      border: 1px solid var(--ui-border);
+      border-radius: var(--ui-radius-sm);
+      padding: 0.5rem 0.875rem;
+      font-family: var(--ui-font);
+      font-size: 0.75rem;
+      color: var(--ui-text-dim);
+      box-shadow: var(--ui-shadow-sm);
+      z-index: 110;
+      user-select: none;
+      display: none;
+      align-items: center;
+      gap: 0.75rem;
+      pointer-events: none;
+    }
+    #build-hud.visible, #delete-hud.visible, #upgrade-hud.visible { display: flex; }
+    #build-hud .build-dot, #delete-hud .delete-dot, #upgrade-hud .upgrade-dot {
+      width: 0.4375rem;
+      height: 0.4375rem;
+      border-radius: 1px;
+      flex-shrink: 0;
+    }
+    #build-hud .build-dot { background: var(--acc-go); }
+    #delete-hud .delete-dot { background: var(--acc-danger); }
+    #upgrade-hud .upgrade-dot { background: var(--acc-warn); }
+    #build-hud .build-title { color: var(--acc-go); font-weight: 600; letter-spacing: 0.4px; }
+    #delete-hud .delete-title { color: var(--acc-danger); font-weight: 600; letter-spacing: 0.4px; }
+    #upgrade-hud .upgrade-title { color: var(--acc-warn); font-weight: 600; letter-spacing: 0.4px; }
+    #build-hud .build-meta, #delete-hud .delete-meta, #upgrade-hud .upgrade-meta { color: var(--ui-muted); }
+    canvas#canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+    }
+    #ref-map-world {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+      z-index: 0;
+      pointer-events: none;
+      display: none;
+    }
+    #ref-map-world.visible { display: block; }
+    #ref-map-spin {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+    #ref-map-host {
+      position: absolute;
+      left: 0;
+      top: 0;
+      overflow: hidden;
+      pointer-events: none;
+      box-sizing: border-box;
+      border: 2px solid rgba(63, 167, 255, 0.55);
+      background: #1a1a1a;
+    }
+    #ref-live-scale {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+    }
+    #ref-live-scale #ref-live-map {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100% !important;
+      height: 100% !important;
+      margin: 0;
+      background: #2a2a2a;
+      font: inherit;
+      /* Do not put rotate/scale on Leaflet root — panes need their own transforms */
+      transform: none !important;
+    }
+    #ref-map-host .leaflet-control-attribution { display: none; }
+    #traffic-load-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 100000;
+      background: #0b0f0d;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--ui-font);
+      color: #fff;
+    }
+    #traffic-load-screen.visible {
+      display: flex;
+    }
+    #traffic-load-screen .tls-inner {
+      width: min(420px, 86vw);
+      text-align: center;
+    }
+    #traffic-load-screen .tls-title {
+      font-size: 0.6875rem;
+      font-weight: 600;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      margin-bottom: 1.125rem;
+      color: var(--ui-muted);
+    }
+    #traffic-load-screen .tls-info {
+      font-size: 0.75rem;
+      color: var(--ui-text-dim);
+      min-height: 1.4em;
+      margin-bottom: 1rem;
+      line-height: 1.4;
+    }
+    #traffic-load-screen .tls-bar {
+      width: 100%;
+      height: 3px;
+      background: rgba(255,255,255,0.12);
+      overflow: hidden;
+      border-radius: 1px;
+    }
+    #traffic-load-screen .tls-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--acc-info);
+      transition: width 0.12s linear;
+    }
+    #traffic-load-screen .tls-pct {
+      margin-top: 0.625rem;
+      font-size: 0.6875rem;
+      font-family: var(--ui-font-mono);
+      color: var(--ui-muted);
+      letter-spacing: 0.06em;
+    }
+
+    /* ---------------- Map reference overlay + picker ---------------- */
+    #ref-overlay-hud {
+      position: fixed;
+      top: 64px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ui-bg);
+      border: 1px solid var(--ui-border);
+      border-radius: var(--ui-radius-sm);
+      padding: 0.5rem 0.875rem;
+      font-family: var(--ui-font);
+      font-size: 0.75rem;
+      color: var(--ui-text-dim);
+      box-shadow: var(--ui-shadow-sm);
+      z-index: 110;
+      user-select: none;
+      display: none;
+      align-items: center;
+      gap: 0.75rem;
+      pointer-events: none;
+    }
+    #ref-overlay-hud.visible { display: flex; }
+    #ref-overlay-hud .ref-dot {
+      width: 0.4375rem;
+      height: 0.4375rem;
+      border-radius: 1px;
+      background: var(--acc-info);
+      flex-shrink: 0;
+    }
+    #ref-overlay-hud .ref-title { color: var(--acc-info); font-weight: 600; letter-spacing: 0.4px; }
+    #ref-overlay-hud .ref-meta { color: var(--ui-muted); }
+    #map-picker {
+      position: fixed;
+      inset: 0;
+      z-index: 400;
+      display: none;
+      background: rgba(14, 18, 16, 0.72);
+      backdrop-filter: blur(4px);
+      font-family: var(--ui-font);
+      color: var(--ui-text-dim);
+    }
+    #map-picker.open { display: flex; flex-direction: column; }
+    #map-picker .mp-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.625rem 0.875rem;
+      background: var(--ui-bg-strong);
+      border-bottom: 1px solid var(--ui-border);
+    }
+    #map-picker .mp-title {
+      font-weight: 600;
+      font-size: 0.6875rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ui-faint);
+      margin-right: 0.375rem;
+    }
+    #map-picker input[type="text"],
+    #map-picker select {
+      background: var(--control-bg);
+      border: 1px solid var(--control-border);
+      border-radius: var(--ui-radius-sm);
+      color: var(--ui-text);
+      font-family: var(--ui-font);
+      font-size: 0.75rem;
+      padding: 0.375rem 0.5rem;
+    }
+    #map-picker #mp-search { min-width: 220px; flex: 1; max-width: 360px; }
+    #map-picker .lane-btn {
+      padding: 0.3rem 0.625rem;
+      font-size: 0.71875rem;
+    }
+    #map-picker .lane-btn.active {
+      background: var(--acc-info-soft);
+      border-color: var(--acc-info);
+      color: #daedf6;
+    }
+    #map-picker .mp-map-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+    }
+    #map-picker #mp-map {
+      position: absolute;
+      inset: 0;
+    }
+    #map-picker .mp-frame {
+      position: absolute;
+      inset: 10% 12%;
+      border: 2px dashed rgba(111, 168, 201, 0.9);
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.4);
+      pointer-events: none;
+      z-index: 500;
+      border-radius: var(--ui-radius-sm);
+    }
+    #map-picker .mp-frame-label {
+      position: absolute;
+      top: -22px;
+      left: 0;
+      font-size: 0.6875rem;
+      color: #daedf6;
+      background: rgba(15, 20, 18, 0.9);
+      padding: 0.125rem 0.5rem;
+      border-radius: var(--ui-radius-sm);
+    }
+    #map-picker .mp-status {
+      padding: 0.5rem 0.875rem;
+      background: var(--ui-bg-strong);
+      border-top: 1px solid var(--ui-border);
+      font-size: 0.71875rem;
+      color: var(--acc-info);
+      min-height: 18px;
+    }
+
+    /* ---------------- Drive mode / ALLIE engine UI ---------------- */
+    .board.drive-mode {
+      cursor: crosshair;
+      box-shadow: inset 0 0 0 3px rgba(63, 167, 255, 0.5);
+    }
+    .board.drive-mode.drive-follow-hover {
+      cursor: pointer;
+    }
+    #drive-hud {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ui-bg);
+      border: 1px solid var(--ui-border);
+      border-radius: var(--ui-radius-sm);
+      padding: 0.5rem 0.875rem;
+      font-family: var(--ui-font);
+      font-size: 0.75rem;
+      color: var(--ui-text-dim);
+      box-shadow: var(--ui-shadow-sm);
+      z-index: 110;
+      user-select: none;
+      display: none;
+      align-items: center;
+      gap: 0.75rem;
+      pointer-events: none;
+    }
+    #drive-hud.visible { display: flex; }
+    #drive-hud .drive-dot {
+      width: 0.4375rem;
+      height: 0.4375rem;
+      border-radius: 1px;
+      background: var(--acc-info);
+      flex-shrink: 0;
+    }
+    #drive-hud .drive-title { color: var(--acc-info); font-weight: 600; letter-spacing: 0.4px; }
+    #drive-hud .drive-meta { color: var(--ui-muted); }
+
+    #drive-toast {
+      position: fixed;
+      bottom: 90px;
+      left: 50%;
+      transform: translateX(-50%) translateY(8px);
+      background: var(--ui-bg-strong);
+      border: 1px solid rgba(201, 107, 95, 0.45);
+      border-radius: var(--ui-radius-sm);
+      padding: 0.5rem 1rem;
+      font-family: var(--ui-font);
+      font-size: 0.75rem;
+      color: #f1cec9;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 120;
+    }
+    #drive-toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    #car-overlay {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      background: var(--ui-bg-strong);
+      border: 1px solid var(--ui-border);
+      border-radius: var(--ui-radius);
+      padding: 0.7rem 0.75rem 0.65rem;
+      font-family: var(--ui-font);
+      font-size: 0.7rem;
+      color: var(--ui-text);
+      box-shadow: var(--ui-shadow);
+      z-index: 115;
+      pointer-events: auto;
+      display: none;
+      width: 15.5rem;
+      max-width: calc(100vw - 1.75rem);
+      max-height: calc(100vh - 6rem);
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255,255,255,0.25) transparent;
+    }
+    #car-overlay.visible { display: block; }
+    #car-overlay.follow-mode {
+      border-color: rgba(201, 178, 90, 0.55);
+      box-shadow: var(--ui-shadow);
+    }
+    #car-overlay .co-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    #car-overlay .co-id {
+      color: var(--acc-info);
+      font-family: var(--ui-font-mono);
+      font-weight: 600;
+      font-size: 0.75rem;
+      letter-spacing: 0.4px;
+    }
+    #car-overlay.follow-mode .co-id { color: var(--acc-signal); }
+    #car-overlay .co-badge {
+      font-size: 9px;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      padding: 2px 7px;
+      border-radius: var(--ui-radius-sm);
+      background: rgba(255,255,255,0.07);
+      color: #8a93a8;
+      flex-shrink: 0;
+    }
+    #car-overlay.follow-mode .co-badge { color: var(--acc-signal); background: var(--acc-signal-soft); }
+    #car-overlay .co-status-block {
+      background: var(--ui-bg-raised);
+      border: 1px solid var(--ui-border-soft);
+      border-radius: var(--ui-radius-sm);
+      padding: 7px 9px 8px;
+      margin-bottom: 8px;
+    }
+    #car-overlay .co-status-label {
+      font-size: 8.5px;
+      letter-spacing: 0.7px;
+      text-transform: uppercase;
+      color: #6d778c;
+      margin-bottom: 3px;
+    }
+    #car-overlay .co-status-value {
+      color: #f4f7fc;
+      font-weight: 700;
+      font-size: 12px;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+    #car-overlay .co-metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px 10px;
+      margin-bottom: 6px;
+    }
+    #car-overlay .co-metric {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+    #car-overlay .co-metric .k {
+      font-size: 8.5px;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: #6d778c;
+    }
+    #car-overlay .co-metric .v {
+      color: #f2f4f8;
+      font-family: var(--ui-font-mono);
+      font-weight: 600;
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #car-overlay .co-metric.co-span {
+      grid-column: 1 / -1;
+    }
+    #car-overlay .co-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      line-height: 1.45;
+      padding: 1px 0;
+    }
+    #car-overlay .co-row .k { color: #8a93a8; flex-shrink: 0; }
+    #car-overlay .co-row .v {
+      color: #f2f4f8;
+      font-family: var(--ui-font-mono);
+      font-weight: 600;
+      text-align: right;
+      word-break: break-word;
+    }
+    #car-overlay .co-debug { display: none; margin-top: 4px; }
+    #car-overlay.debug-on .co-debug { display: block; }
+    #car-overlay .co-section {
+      border: 1px solid var(--ui-border-soft);
+      border-radius: var(--ui-radius-sm);
+      background: var(--ui-bg-raised);
+      margin-top: 6px;
+      overflow: hidden;
+    }
+    #car-overlay .co-section + .co-section { margin-top: 5px; }
+    #car-overlay .co-section[open] {
+      background: var(--acc-info-soft);
+      border-color: rgba(111, 168, 201, 0.24);
+    }
+    #car-overlay .co-section.hot {
+      border-color: rgba(201, 154, 85, 0.4);
+    }
+    #car-overlay .co-section.hot[open] {
+      background: var(--acc-warn-soft);
+    }
+    #car-overlay .co-section > summary {
+      list-style: none;
+      cursor: pointer;
+      user-select: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.55px;
+      text-transform: uppercase;
+      color: var(--acc-info);
+    }
+    #car-overlay .co-section > summary::-webkit-details-marker { display: none; }
+    #car-overlay .co-section > summary::before {
+      content: '';
+      width: 0;
+      height: 0;
+      border-left: 4px solid var(--acc-info);
+      border-top: 3px solid transparent;
+      border-bottom: 3px solid transparent;
+      flex-shrink: 0;
+      transition: transform 0.12s ease;
+      opacity: 0.85;
+    }
+    #car-overlay .co-section[open] > summary::before {
+      transform: rotate(90deg);
+    }
+    #car-overlay .co-section > summary:hover {
+      background: rgba(255,255,255,0.04);
+    }
+    #car-overlay .co-sec-title { flex-shrink: 0; }
+    #car-overlay .co-sec-brief {
+      margin-left: auto;
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0;
+      text-transform: none;
+      color: #8a93a8;
+      max-width: 52%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: right;
+    }
+    #car-overlay .co-section.hot .co-sec-brief { color: var(--acc-warn); }
+    #car-overlay .co-section-body {
+      padding: 2px 8px 7px;
+      border-top: 1px solid var(--ui-border-soft);
+    }
+    #car-overlay .co-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 7px;
+    }
+    #car-overlay .co-tags:empty { display: none; margin: 0; }
+    #car-overlay .co-tag {
+      font-size: 9.5px;
+      padding: 2px 6px;
+      border-radius: var(--ui-radius-sm);
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.08);
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+    #car-overlay .co-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 9px;
+    }
+    #car-overlay .co-actions .co-unfollow,
+    #car-overlay .co-actions .co-control,
+    #car-overlay .co-actions .co-delete {
+      flex: 1;
+      margin-top: 0;
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 500;
+      padding: 6px 8px;
+      cursor: pointer;
+      box-sizing: border-box;
+      border-radius: var(--ui-radius-sm);
+    }
+    #car-overlay .co-unfollow {
+      background: var(--control-bg);
+      border: 1px solid var(--control-border);
+      color: var(--ui-text-dim);
+    }
+    #car-overlay .co-unfollow:hover { background: var(--control-bg-hover); }
+    #car-overlay .co-delete {
+      background: var(--acc-danger-soft);
+      border: 1px solid rgba(201, 107, 95, 0.4);
+      color: #e8b4ac;
+    }
+    #car-overlay .co-delete:hover { background: rgba(201, 107, 95, 0.28); }
+    #car-overlay .co-control {
+      background: var(--acc-info-soft);
+      border: 1px solid rgba(111, 168, 201, 0.4);
+      color: #bfe0ee;
+    }
+    #car-overlay .co-control:hover { background: rgba(111, 168, 201, 0.26); }
+    #car-overlay .co-control.active {
+      background: var(--acc-signal-soft);
+      border-color: rgba(201, 178, 90, 0.45);
+      color: var(--acc-signal);
+    }
+    #car-overlay .co-tip {
+      margin-top: 6px;
+      font-size: 9px;
+      color: #5c6578;
+      text-align: center;
+      line-height: 1.35;
+    }
+    #car-overlay .co-why-btn {
+      width: 100%;
+      margin-top: 7px;
+      background: var(--acc-warn-soft);
+      border: 1px solid rgba(201, 154, 85, 0.4);
+      border-radius: var(--ui-radius-sm);
+      color: #e2c090;
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+      padding: 6px 8px;
+      cursor: pointer;
+      box-sizing: border-box;
+    }
+    #car-overlay .co-why-btn:hover { background: rgba(201, 154, 85, 0.26); }
+    #car-overlay .co-why-btn.active {
+      background: rgba(201, 154, 85, 0.3);
+      border-color: rgba(201, 154, 85, 0.65);
+      color: #efd6ac;
+    }
+    #car-overlay .co-why {
+      display: none;
+      margin-top: 7px;
+      border: 1px solid rgba(201, 154, 85, 0.28);
+      border-radius: var(--ui-radius-sm);
+      background: rgba(201, 154, 85, 0.06);
+      padding: 7px 8px 8px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+    #car-overlay.why-on .co-why { display: block; }
+    #car-overlay .co-why-title {
+      font-size: 9px;
+      letter-spacing: 0.7px;
+      text-transform: uppercase;
+      color: #e2c090;
+      font-weight: 700;
+      margin-bottom: 5px;
+    }
+    #car-overlay .co-why-verdict {
+      font-size: 11px;
+      font-weight: 700;
+      color: #f4e6cc;
+      line-height: 1.35;
+      margin-bottom: 6px;
+      word-break: break-word;
+    }
+    #car-overlay .co-why-facts {
+      display: grid;
+      gap: 2px;
+      margin-bottom: 7px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+    }
+    #car-overlay .co-why-fact {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 9.5px;
+      line-height: 1.35;
+    }
+    #car-overlay .co-why-fact .k { color: #8a93a8; flex-shrink: 0; }
+    #car-overlay .co-why-fact .v { color: #e8ecf4; text-align: right; font-weight: 650; word-break: break-word; }
+    #car-overlay .co-why-fact.alert .v { color: #e39a7a; }
+    #car-overlay .co-why-sub {
+      font-size: 8.5px;
+      letter-spacing: 0.55px;
+      text-transform: uppercase;
+      color: #6d778c;
+      margin: 2px 0 4px;
+    }
+    #car-overlay .co-why-list { display: grid; gap: 3px; }
+    #car-overlay .co-why-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 2px 8px;
+      padding: 4px 6px;
+      border-radius: var(--ui-radius-sm);
+      background: rgba(0,0,0,0.18);
+      border: 1px solid rgba(255,255,255,0.05);
+      font-size: 9.5px;
+    }
+    #car-overlay .co-why-row.binding {
+      background: var(--acc-danger-soft);
+      border-color: rgba(201, 107, 95, 0.45);
+    }
+    #car-overlay .co-why-row .name { color: #c8d0e0; font-weight: 650; }
+    #car-overlay .co-why-row.binding .name { color: #e8b4ac; }
+    #car-overlay .co-why-row .spd {
+      color: #f2f4f8;
+      font-family: var(--ui-font-mono);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    #car-overlay .co-why-row .st {
+      grid-column: 1 / -1;
+      color: #8a93a8;
+      font-size: 9px;
+    }
+    #car-overlay .co-why-row.binding .st { color: #e6bfb6; }
+    #car-overlay .co-why-empty {
+      font-size: 9.5px;
+      color: #6d778c;
+      font-style: italic;
+    }
+
+    /* Player control pad — sits above the road toolbar */
+    #car-control-hud {
+      position: fixed;
+      bottom: 86px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ui-bg-strong);
+      border: 1px solid var(--ui-border);
+      border-radius: var(--ui-radius-sm);
+      padding: 8px;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      font-family: var(--ui-font);
+      color: var(--ui-text);
+      box-shadow: var(--ui-shadow-sm);
+      z-index: 101;
+      user-select: none;
+      width: 232px;
+      max-width: calc(100vw - 28px);
+      pointer-events: auto;
+      box-sizing: border-box;
+    }
+    #car-control-hud.visible { display: flex; }
+    #car-control-hud .cc-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 0 1px;
+    }
+    #car-control-hud .cc-id {
+      color: var(--acc-signal);
+      font-family: var(--ui-font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+    }
+    #car-control-hud .cc-row {
+      display: grid;
+      gap: 5px;
+    }
+    #car-control-hud .cc-row.cc-pair {
+      grid-template-columns: 1fr 1fr;
+    }
+    #car-control-hud .cc-row.cc-pedals {
+      grid-template-columns: 1.25fr 1fr 1fr;
+    }
+    #car-control-hud .cc-btn {
+      appearance: none;
+      -webkit-appearance: none;
+      background: var(--control-bg);
+      border: 1px solid var(--control-border);
+      border-radius: var(--ui-radius-sm);
+      color: #f2f6ff;
+      cursor: pointer;
+      height: 38px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+    }
+    #car-control-hud .cc-btn:hover {
+      background: rgba(255,255,255,0.12);
+      border-color: rgba(255,255,255,0.22);
+    }
+    #car-control-hud .cc-btn:active { transform: scale(0.97); }
+    #car-control-hud .cc-btn svg.cc-ico {
+      width: 20px;
+      height: 20px;
+      display: block;
+      flex: 0 0 auto;
+      overflow: visible;
+      pointer-events: none;
+      position: static;
+      z-index: auto;
+    }
+    #car-control-hud .cc-btn svg.cc-ico path,
+    #car-control-hud .cc-btn svg.cc-ico rect,
+    #car-control-hud .cc-btn svg.cc-ico circle,
+    #car-control-hud .cc-btn svg.cc-ico polygon {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      vector-effect: non-scaling-stroke;
+    }
+    #car-control-hud .cc-btn svg.cc-ico .fill {
+      fill: currentColor;
+      stroke: none;
+    }
+    #car-control-hud .cc-btn.active {
+      background: var(--acc-info-soft);
+      border-color: var(--acc-info);
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px rgba(111, 168, 201, 0.3);
+    }
+    #car-control-hud .cc-btn.warn.active {
+      background: var(--acc-danger-soft);
+      border-color: var(--acc-danger);
+      color: #fff;
+      box-shadow: inset 0 0 0 1px rgba(201, 107, 95, 0.3);
+    }
+    #car-control-hud .cc-btn.good.active {
+      background: var(--acc-go-soft);
+      border-color: var(--acc-go);
+      color: #fff;
+      box-shadow: inset 0 0 0 1px rgba(107, 171, 126, 0.3);
+    }
+    #car-control-hud .cc-btn.cc-exit {
+      width: 26px;
+      height: 26px;
+      border-radius: var(--ui-radius-sm);
+      flex: 0 0 auto;
+    }
+    #car-control-hud .cc-btn.cc-exit svg.cc-ico {
+      width: 14px;
+      height: 14px;
+    }
+    #car-control-hud .cc-hint {
+      color: #6d7890;
+      font-size: 9px;
+      text-align: center;
+      line-height: 1.3;
+    }
+
+    /* ---------------- Traffic signal editor panel ---------------- */
+    #signal-panel {
+      position: fixed;
+      bottom: 18px;
+      left: 18px;
+      background: var(--ui-bg);
+      border: 1px solid var(--ui-border);
+      border-radius: var(--ui-radius);
+      padding: 0.875rem 1rem 1rem;
+      font-family: var(--ui-font);
+      font-size: 0.75rem;
+      color: var(--ui-text-dim);
+      box-shadow: var(--ui-shadow);
+      z-index: 100;
+      user-select: none;
+      width: 14rem;
+      display: none;
+      flex-direction: column;
+      gap: 0.625rem;
+      max-height: calc(100vh - 120px);
+      overflow-y: auto;
+    }
+    #signal-panel.visible { display: flex; }
+    #signal-panel .sig-title {
+      font-size: 0.625rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--acc-signal);
+      margin-bottom: 0.125rem;
+    }
+    #signal-panel .opt-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.375rem;
+      padding: 0.5rem 0.625rem;
+      background: var(--ui-bg-raised);
+      border: 1px solid var(--ui-border-soft);
+      border-radius: var(--ui-radius-sm);
+    }
+    #signal-panel .sig-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    #signal-panel .opt-group .sig-row + .sig-row {
+      padding-top: 0.375rem;
+      border-top: 1px solid var(--ui-divider);
+    }
+    #signal-panel .sig-row .k { color: var(--ui-muted); }
+    #signal-panel .sig-row .lane-btn { min-width: 2.6rem; text-align: center; padding: 0.2rem 0.6rem; font-size: 0.6875rem; }
+    #signal-panel .sig-timing {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.375rem;
+    }
+    #signal-panel .sig-timing label {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 0.625rem;
+      color: var(--ui-muted);
+    }
+    #signal-panel .sig-timing input {
+      width: 100%;
+      box-sizing: border-box;
+      background: var(--control-bg);
+      border: 1px solid var(--control-border);
+      border-radius: var(--ui-radius-sm);
+      color: var(--ui-text);
+      font-family: var(--ui-font-mono);
+      font-size: 0.75rem;
+      padding: 0.2rem 0.375rem;
+    }
+    #signal-panel .sig-divider {
+      height: 1px;
+      background: var(--ui-divider);
+      margin: 2px 0;
+    }
+    #signal-panel .sig-heads-title {
+      font-size: 0.625rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ui-faint);
+    }
+    #sig-heads-list { display: flex; flex-direction: column; gap: 0.375rem; }
+    .sig-head-row {
+      background: var(--ui-bg-raised);
+      border: 1px solid var(--ui-border-soft);
+      border-radius: var(--ui-radius-sm);
+      padding: 0.375rem 0.5rem;
+      cursor: pointer;
+    }
+    .sig-head-row.selected {
+      border-color: rgba(201, 178, 90, 0.5);
+      background: var(--acc-signal-soft);
+    }
+    .sig-head-title {
+      font-size: 0.625rem;
+      font-family: var(--ui-font-mono);
+      color: var(--ui-text-dim);
+      margin-bottom: 0.3rem;
+    }
+    .sig-move-btns { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+    .lane-btn.sig-mini {
+      padding: 0.125rem 0.4375rem;
+      font-size: 0.6875rem;
+      min-width: 0;
+    }
+    #signal-panel .sig-actions {
+      display: flex;
+      gap: 0.375rem;
+    }
+    #signal-panel .sig-actions .lane-btn { flex: 1; text-align: center; font-size: 0.6875rem; padding: 0.25rem 0.375rem; }
+
+    /* Top-middle view chrome: lane-graph color + light visibility */
+    #junction-editor-status {
+      display: none;
+      position: fixed;
+      top: 58px;
+      left: 50%;
+      transform: translateX(-50%);
+      max-width: min(520px, 92vw);
+      padding: 0.4375rem 0.875rem;
+      background: var(--ui-bg);
+      border: 1px solid rgba(201, 107, 95, 0.4);
+      border-radius: var(--ui-radius-sm);
+      box-shadow: var(--ui-shadow-sm);
+      color: var(--ui-text);
+      font: 600 0.75rem/1.35 var(--ui-font-mono);
+      z-index: 120;
+      pointer-events: none;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #junction-editor-status.visible { display: block; }
+    #junction-editor-status .jes-k { color: var(--ui-muted); font-weight: 500; }
+    #junction-editor-status .jes-stop { color: var(--acc-danger); }
+    #junction-editor-status .jes-yield { color: var(--acc-warn); }
+    #junction-editor-status .jes-row { color: var(--acc-go); }
+    #junction-editor-status .jes-none { color: var(--ui-faint); }
+
+/* ---- Port glue: mock chrome + 4.8 visibility conventions ---- */
+.layerbar .tog.active,
+.layerbar .tog.on { /* synced by bridge */ }
+.tool.active { /* updateRoadToolbar uses .active */ }
+.tool.on, .tool.active {
+  background: var(--sel-bg);
+  box-shadow: inset 0 0 0 1px var(--sel-ring);
+}
+.tog.active { background: var(--sel-bg); box-shadow: inset 0 0 0 1px var(--sel-ring); }
+.opt.active, .opt.on { background: var(--sel-bg); }
+.scope-btn.active, .scope-btn.on { box-shadow: inset 0 0 0 1px var(--sel-ring); }
+.lane-btn {
+  background: var(--control-bg);
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  color: var(--ink-dim);
+  padding: 0.34rem 0.75rem;
+  cursor: pointer;
+  font-family: var(--font);
+  font-weight: 500;
+  font-size: 0.75rem;
+}
+.lane-btn.active, .lane-btn.on {
+  color: var(--ink);
+  background: var(--sel-bg);
+  border-color: var(--sel-ring);
+}
+
+/* FF: keep 4.8 .open toggles inside mock clock */
+#ff-panel .ff-skip-menu { display: none; position: absolute; z-index: 60; }
+#ff-panel .ff-skip-menu.open { display: block; }
+#ff-panel .ff-minutes { display: none; }
+#ff-panel .ff-minutes.open { display: flex; align-items: center; gap: 6px; }
+#ff-panel .ff-scrub { display: none; }
+#ff-panel.ff-running .ff-scrub { display: block; }
+#ff-speeds .ff-speed-chevron.on,
+#ff-speeds .spd.on { box-shadow: inset 0 0 0 1px var(--sel-ring); }
+
+/* Mode chips: engine toggles .visible */
+#drive-hud, #zone-hud, #parking-hud {
+  display: none;
+}
+#drive-hud.visible, #zone-hud.visible, #parking-hud.visible {
+  display: flex;
+}
+#drive-hud[hidden], #zone-hud[hidden], #parking-hud[hidden] { display: none !important; }
+
+/* Overlays keep .visible */
+#car-overlay { display: none; }
+#car-overlay.visible { display: block; }
+#signal-panel { display: none; }
+#signal-panel.visible { display: block; }
+#car-control-hud { display: none; }
+#car-control-hud.visible { display: flex; }
+#path-flow-panel { display: none; }
+#path-flow-panel.visible { display: block; }
+
+/* Raise overlays above bot chrome */
+#car-overlay, #signal-panel, #car-control-hud, #path-flow-panel {
+  bottom: calc(var(--bot-h) + var(--tool-h) + 12px);
+  z-index: 45;
+}
+#drive-toast {
+  bottom: calc(var(--bot-h) + var(--tool-h) + 16px);
+}
+#junction-editor-status {
+  top: calc(var(--layer-h) + 12px);
+}
+
+/* File menu map/trace/traffic fields */
+#menu-file {
+  min-width: 260px;
+  max-width: min(320px, calc(100vw - 20px));
+  padding: 8px;
+}
+#menu-file .menu-tabs {
+  margin: 0 0 8px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+#menu-file .menu-tabs .dock-tab {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+#menu-file .menu-tab-pane[hidden] { display: none !important; }
+#menu-file .maps-body,
+#menu-file .menu-section-body { display: flex; flex-direction: column; gap: 6px; padding: 0 2px 2px; }
+#menu-file input[type="text"],
+#menu-file select,
+#menu-file input[type="range"] {
+  width: 100%;
+  background: var(--raised);
+  border: 1px solid rgba(232,238,233,0.14);
+  color: var(--ink);
+  border-radius: var(--r);
+  padding: 6px 8px;
+  font: 500 12px/1.3 var(--font);
+}
+#menu-file .maps-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+#menu-file .maps-status { font-size: 11px; color: var(--muted); min-height: 1em; }
+#menu-file .trace-row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--ink-dim); }
+#menu-file .trace-hint { font-size: 11px; color: var(--muted); padding: 0 2px 4px; }
+#map-name-label.map-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Scope buttons in strip: show when mode active via .visible from updateRoadToolbar */
+#btn-delete-scope, #btn-upgrade-scope { display: none; }
+#btn-delete-scope.visible, #btn-upgrade-scope.visible {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+#btn-delete-scope .ico,
+#btn-upgrade-scope .ico,
+.scope-btn .ico,
+.opt .ico {
+  width: 18px;
+  height: 18px;
+  color: var(--ink-dim);
+  display: block;
+}
+#btn-delete-scope.on .ico,
+#btn-upgrade-scope.on .ico,
+.scope-btn.on .ico,
+.opt.on .ico {
+  color: var(--ink);
+}
+
+/* Advanced custom step mirrors advanced-controls visibility */
+#advanced-controls { display: contents; }
+#custom-step.hidden-adv { display: none !important; }
+
+/* Drive dock uses hidden attr from bridge */
+#drive-dock { z-index: 38; }
+
+/* Status mode hint */
+#mode-hint { display: none; }
+
+/* Mode chips share mock .mode-chip layout */
+#mode-chips {
+  position: fixed;
+  top: calc(var(--layer-h) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 36;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+#drive-hud.mode-chip,
+#zone-hud.mode-chip,
+#parking-hud.mode-chip,
+#drive-hud,
+#zone-hud,
+#parking-hud {
+  pointer-events: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bar);
+  border: 1px solid rgba(232,238,233,0.14);
+  border-radius: var(--r-panel);
+  font: 600 12px/1.2 var(--font);
+  color: var(--ink);
+}
+#drive-hud .drive-title,
+#drive-hud .chip-title { color: var(--info); letter-spacing: 0.04em; }
+#zone-hud .zone-title,
+#zone-hud .chip-title { letter-spacing: 0.04em; }
+#parking-hud .parking-title,
+#parking-hud .chip-title { color: var(--park); letter-spacing: 0.04em; }
+#drive-hud .drive-meta,
+#zone-hud .zone-meta,
+#parking-hud .parking-meta,
+.chip-meta { color: var(--ink-faint); font-weight: 500; font-size: 11px; }
+
+/* Car / signal panels: pin above bottom chrome */
+#car-overlay.panel,
+#car-overlay {
+  right: 12px;
+  left: auto;
+  top: auto;
+  bottom: calc(var(--bot-h) + var(--tool-h) + 14px);
+  background: var(--bar-2);
+  border: 1px solid rgba(232,238,233,0.16);
+  border-radius: var(--r-panel);
+  box-shadow: none;
+}
+#signal-panel {
+  right: 12px;
+  left: auto;
+  top: calc(var(--layer-h) + 12px);
+  bottom: auto;
+  background: var(--bar-2);
+  border: 1px solid rgba(232,238,233,0.16);
+  border-radius: var(--r-panel);
+  padding: 10px;
+  width: 16rem;
+  z-index: 45;
+  color: var(--ink);
+  font-family: var(--font);
+}
+#car-control-hud {
+  left: 12px;
+  bottom: calc(var(--bot-h) + var(--tool-h) + 14px);
+  background: var(--bar-2);
+  border: 1px solid rgba(232,238,233,0.16);
+  border-radius: var(--r-panel);
+  padding: 8px;
+  z-index: 45;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Grade button in strip — swaps overpass / tunnel PNGs */
+#btn-build-crossing-grade.is-disabled { opacity: 0.35; }
+
+/* Layerbar .tog sizing for injected SVG icons */
+.layerbar .tog .ico { width: 18px; height: 18px; }
+.layerbar .tog img.sign { width: 18px; height: 18px; object-fit: contain; }
+
+/* Toolbar icons */
+.toolbar .tool img.sign { width: 22px; height: 22px; object-fit: contain; }
+.toolbar .tool .ico { width: 20px; height: 20px; }
+
+/* Ensure board sits under chrome */
+.board { z-index: 0; }
+
+/* ---- Hard visibility (beat mock ui.css [hidden]-based rules) ---- */
+/* Mode chips removed — status lives in the bottom bar / dock instead */
+#mode-chips,
+#drive-hud,
+#zone-hud,
+#parking-hud,
+#drive-hud.visible,
+#zone-hud.visible,
+#parking-hud.visible {
+  display: none !important;
+}
+#car-overlay:not(.visible),
+#signal-panel:not(.visible),
+#car-control-hud:not(.visible),
+#path-flow-panel:not(.visible),
+#junction-editor-status:not(.visible),
+#ref-overlay-hud:not(.visible),
+#traffic-load-screen:not(.visible) {
+  display: none !important;
+}
+#car-overlay.visible { display: block !important; }
+#signal-panel.visible { display: flex !important; }
+#car-control-hud.visible { display: flex !important; }
+#path-flow-panel.visible { display: block !important; }
+
+#ff-panel .ff-skip-menu:not(.open),
+.ff-skip-menu:not(.open) { display: none !important; }
+#ff-panel .ff-skip-menu.open,
+.ff-skip-menu.open { display: block !important; }
+#ff-panel .ff-minutes:not(.open),
+.ff-minutes:not(.open) { display: none !important; }
+#ff-panel .ff-minutes.open,
+.ff-minutes.open { display: flex !important; }
+#ff-panel .ff-scrub { display: none !important; }
+#ff-panel.ff-running .ff-scrub { display: flex !important; }
