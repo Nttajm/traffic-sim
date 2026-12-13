@@ -2212,6 +2212,8 @@
       const overPieces = [];
       for (let i = 0; i < segments.length; i++) {
         const segment = segments[i];
+        // Merge cross-link is lane nodes only — never a drawn road.
+        if (segment.merge && segment.merge.graphOnly) continue;
         const { lanesIn, lanesOut } = getRoadDirs(segment);
         const halfW = roadHalfWidthApprox(segment) + 4;
         if (!segment.underpasses || !segment.underpasses.length) {
@@ -3425,8 +3427,8 @@
         mergeBtn.classList.toggle('active', merge);
         mergeBtn.classList.toggle('on', merge);
         mergeBtn.setAttribute('aria-pressed', merge ? 'true' : 'false');
-        mergeBtn.setAttribute('data-tip', 'Merge ramp (one-way onto a road)');
-        mergeBtn.title = 'Merge ramp (one-way onto a road)';
+        mergeBtn.setAttribute('data-tip', 'Merge ramp (zipper added-lane onto a road)');
+        mergeBtn.title = 'Merge ramp (zipper added-lane onto a road)';
       }
       if (straightBtn) {
         straightBtn.classList.toggle('active', straight);
@@ -6838,30 +6840,64 @@
     }
 
     // ============================================================
-    // MERGE RAMPS — ported from demo/cluade-system-s.html
+    // MERGE RAMPS — zipper / added-lane (MUTCD-style), not a T-junction
     //
-    // A one-way ramp bends in and joins an existing road at a shallow angle.
-    // The through road gains one real accel lane for MERGE_ACCEL_LEN units
-    // (through-lane offsets stay put — see getLaneSpecsFor). Lane-graph:
-    //   ramp  → accel outer lane     (at the join, M0)
-    //   thru  → thru lanes           (at the join, M0)
-    //   accel → outer thru lane      (at the taper end, M1)
-    // Yield on ramp / R.O.W. on the road; no signals.
+    // Geometry (lane centers):
+    //   ramp cubic  → G     (eases onto the accel centerline; no corner)
+    //   G → H               (painted parallel lane beside the main — the green run)
+    //   H → M1              (graph only: lane nodes link across; no road painted)
+    //
+    // The gore is paint. Nothing at the gore is a junction into the main road.
     //
     // Tags (persisted on seg.merge):
-    //   ramp  : { role:'ramp', gid, side, D, curve, mg:{P,G,u,D,edge} }
-    //   accel : { role:'accel', gid, side, add:'out'|'in' }
+    //   ramp   : { role:'ramp', gid, side, D, curve, mg:{P,G,u,D,edge} }
+    //   accel  : { role:'accel', gid, side, zipper:true }  // parallel G→H
+    //   taper  : { role:'taper', gid, side, graphOnly:true }  // H→M1 nodes only
+    // Legacy maps may still have accel on the through road with add:'out'|'in'.
     // ============================================================
     const MERGE_ANGLE_DEG = 28;      // shallow approach (demo-like ~30°)
-    const MERGE_ACCEL_LEN = 120;     // accel lane length (world units)
+    const MERGE_ACCEL_LEN = 220;     // painted parallel lane (world units)
+    const MERGE_TAPER_LEN = 90;      // shallow V into the main road at the end
     const MERGE_MIN_ACCEL = 40;      // refuse if less road than this is available
     const MERGE_MIN_RUNIN = 24;      // ramp start must be this far upstream
     const MERGE_MIN_OFFSET = 8;      // ...and this far to the side
-    const MERGE_JOIN_STUB = 0;       // no stub cutback at the merge nose
+    const MERGE_JOIN_STUB = 0;       // flush stubs at the taper junction
     let mergeGroupCounter = 1;
 
+    function mergeZipperNeed() {
+      return MERGE_ACCEL_LEN + MERGE_TAPER_LEN;
+    }
+
+    // How long the closing V is, given the road we actually have.
+    function mergeTaperSpan(total) {
+      return Math.min(MERGE_TAPER_LEN, Math.max(36, (total || MERGE_TAPER_LEN) * 0.4));
+    }
+
+    // Point on the traced centerline, distBack before the far end.
+    function mergePointBack(pieces, distBack) {
+      let left = distBack;
+      for (let i = pieces.length - 1; i >= 0; i--) {
+        const p = pieces[i];
+        const len = p.len || Math.hypot(p.to.x - p.from.x, p.to.y - p.from.y) || 1;
+        if (len >= left - 1e-6) {
+          const f = left / len;
+          return {
+            x: p.to.x + (p.from.x - p.to.x) * f,
+            y: p.to.y + (p.from.y - p.to.y) * f
+          };
+        }
+        left -= len;
+      }
+      const p0 = pieces[0];
+      return { x: p0.from.x, y: p0.from.y };
+    }
+
     function isMergeDownRole(role) {
-      return role === 'accel' || role === 'down';
+      return role === 'accel' || role === 'down' || role === 'taper';
+    }
+
+    function isMergeZipperAccel(seg) {
+      return !!(seg && seg.merge && seg.merge.role === 'accel' && seg.merge.zipper);
     }
 
     function mergeSameNode(a, b) {
@@ -6911,11 +6947,37 @@
       return along >= 0 ? rightEdge : -leftEdge;
     }
 
-    // The merge join (M0): ramp + upstream road + accel road, or null.
+    // Merge junction at the zipper taper (M1), or legacy nose join (M0).
+    // kind:'taper' — added lane closes into the main (preferred).
+    // kind:'legacy' — old ramp + widened through + upstream at the gore.
     function getMergeJunction(nodeKey) {
       const nd = nodes.get(nodeKey);
       if (!nd || nd.count !== 3 || !nd.segments) return null;
       const [nx, ny] = nodeKey.split(',').map(Number);
+
+      // Preferred: taper (or zipper accel) ending into the through road
+      const taper = nd.segments.find(s => s.merge
+        && (s.merge.role === 'taper' || isMergeZipperAccel(s))
+        && s.endNode.x === nx && s.endNode.y === ny);
+      if (taper) {
+        const others = nd.segments.filter(s => s !== taper);
+        if (others.length !== 2) return null;
+        // Pick continuing "accel/down" vs upstream by merge tags when present
+        let down = others.find(s => s.merge && isMergeDownRole(s.merge.role) && s.merge.gid === taper.merge.gid);
+        let up = others.find(s => s !== down);
+        if (!down) {
+          // Plain through split at M1: prefer the outbound leg as "accel"
+          const a = others[0], b = others[1];
+          const aAway = (a.startNode.x === nx && a.startNode.y === ny);
+          down = aAway ? a : b;
+          up = aAway ? b : a;
+        }
+        if (!up) up = others.find(s => s !== down);
+        if (!down || !up) return null;
+        return { nodeKey, ramp: taper, accel: down, up, side: taper.merge.side, kind: 'taper' };
+      }
+
+      // Legacy: ramp nose into widened through at the gore
       const ramp = nd.segments.find(s => s.merge && s.merge.role === 'ramp'
         && s.endNode.x === nx && s.endNode.y === ny);
       if (!ramp) return null;
@@ -6924,7 +6986,7 @@
       if (!accel) return null;
       const up = others.find(s => s !== accel);
       if (!up) return null;
-      return { nodeKey, ramp, accel, up, side: ramp.merge.side };
+      return { nodeKey, ramp, accel, up, side: ramp.merge.side, kind: 'legacy' };
     }
 
     // Zero stub cutbacks on up/accel at the merge join. The ramp "nose"
@@ -6955,12 +7017,17 @@
       const [nx, ny] = nodeKey.split(',').map(Number);
       [mj.ramp, mj.accel, mj.up].forEach(seg => {
         if (!seg) return;
+        // Collapses G→P nose paint if tagged; otherwise skip nose stubs
         if (collapseMergeNose(seg)) return;
+        if (seg.merge && seg.merge.nose) return;
         if (seg.startNode.x === nx && seg.startNode.y === ny) {
           setStubInset(seg, 'start', MERGE_JOIN_STUB);
         }
         if (seg.endNode.x === nx && seg.endNode.y === ny) {
-          setStubInset(seg, 'end', MERGE_JOIN_STUB);
+          const pull = (seg.merge && seg.merge.role === 'taper' && seg.merge.tipInset)
+            ? seg.merge.tipInset
+            : MERGE_JOIN_STUB;
+          setStubInset(seg, 'end', pull);
         }
       });
     }
@@ -6975,7 +7042,8 @@
       return null;
     }
 
-    // Ramp geometry — port of demo mgeo(): aim paint at outer-edge G, graph at P.
+    // Ramp geometry — port of demo mgeo(): cubic ends at G (added-lane center).
+    // Graph continues G→H parallel, then H→M1 shallow taper (no G→P nose).
     function computeMergePlan(fr, seg, x, y) {
       const fail = reason => ({ ok: false, reason });
       if (!seg) return fail('pick a road to merge onto');
@@ -7012,37 +7080,36 @@
 
       if (L < MERGE_MIN_RUNIN) return fail('ramp must start upstream (≥ ' + MERGE_MIN_RUNIN + ' units back from the merge point)');
       if (h < MERGE_MIN_OFFSET) return fail('ramp start is too close to the road — move it out to the side');
-      if (h > L * 1.3) return fail('ramp angle too steep — start further upstream');
+      // Need a long ease onto the parallel line. A short one becomes a 90° hook.
+      const alongG = -((fr.x - G.x) * D.x + (fr.y - G.y) * D.y);
+      const minLead = Math.max(48, h * 2.4);
+      if (alongG < minLead || h > L * 0.85) {
+        return fail('ramp angle too steep — start further upstream so it can ease into the lane');
+      }
 
-      const a = MERGE_ANGLE_DEG * Math.PI / 180;
-      const heading = {
-        x: D.x * Math.cos(a) - u.x * Math.sin(a),
-        y: D.y * Math.cos(a) - u.y * Math.sin(a)
-      };
-      // Cubic fr→G with end tangent = D (parallel arrival = smooth S)
+      // Cubic fr→G. End handle sits on the accel centerline so the tip is
+      // collinear with G→H (the painted parallel lane). No turn into the road.
       const p0 = { x: fr.x, y: fr.y };
       const p3 = { x: G.x, y: G.y };
-      const chord = { x: p3.x - p0.x, y: p3.y - p0.y };
-      const len = Math.hypot(chord.x, chord.y) || 1;
-      const toG = { x: chord.x / len, y: chord.y / len };
-      // Start tangent: blend angled heading with direction toward G
-      let t0x = heading.x * 0.55 + toG.x * 0.45;
-      let t0y = heading.y * 0.55 + toG.y * 0.45;
-      const t0n = Math.hypot(t0x, t0y) || 1;
-      t0x /= t0n; t0y /= t0n;
-      const handle = Math.min(len / 3, Math.max(18, len * 0.28));
-      const c1 = {
-        x: quantizeCoord(p0.x + t0x * handle),
-        y: quantizeCoord(p0.y + t0y * handle)
+      const lead = Math.max(minLead, alongG * 0.55);
+      const aim = {
+        x: G.x - D.x * lead,
+        y: G.y - D.y * lead
       };
-      // End handle pulls back along -D so tip arrives parallel to the main road
-      const endRun = Math.min(handle, Math.max(16, h * 0.85));
+      const toAim = { x: aim.x - p0.x, y: aim.y - p0.y };
+      const toN = Math.hypot(toAim.x, toAim.y) || 1;
+      const handle = Math.max(36, toN * 0.42);
+      const c1 = {
+        x: quantizeCoord(p0.x + (toAim.x / toN) * handle),
+        y: quantizeCoord(p0.y + (toAim.y / toN) * handle)
+      };
+      const endRun = Math.max(40, lead * 0.5);
       const c2 = {
         x: quantizeCoord(p3.x - D.x * endRun),
         y: quantizeCoord(p3.y - D.y * endRun)
       };
 
-      // Paint curve ends at G; graph chords snap the final node to P
+      // Paint + graph ramp end at G (added-lane center) — never at P.
       const paintPts = sampleCubicRoad(p0, c1, c2, p3);
       if (paintPts.length < 2) return fail('ramp too short');
       // Crossing check on paint path (ends at G outside the bed). Ignore the
@@ -7052,9 +7119,6 @@
         const hits = findCrossingPoints(a1.x, a1.y, b1.x, b1.y);
         if (hits.some(h => h.segId !== seg.id)) return fail('ramp would cross another road');
       }
-      // Graph follows paint to G (accel center). placeMergeRamp adds a short
-      // G→P nose so the join node stays on the through centerline — never snap
-      // the visible ramp through the thru bed (that was the overlap/clip).
       const rampPts = paintPts.map(p => ({ x: p.x, y: p.y }));
       if (rampPts.length > 2) {
         const a0 = rampPts[rampPts.length - 2], b0 = rampPts[rampPts.length - 1];
@@ -7064,20 +7128,34 @@
       for (let i = 0; i < paintPts.length - 1; i++) {
         rampLen += Math.hypot(paintPts[i + 1].x - paintPts[i].x, paintPts[i + 1].y - paintPts[i].y);
       }
+      // Zipper stations along D from the gore tip
+      const need = mergeZipperNeed();
+      const H = {
+        x: quantizeCoord(G.x + D.x * MERGE_ACCEL_LEN),
+        y: quantizeCoord(G.y + D.y * MERGE_ACCEL_LEN)
+      };
+      const M1 = {
+        x: quantizeCoord(P.x + D.x * need),
+        y: quantizeCoord(P.y + D.y * need)
+      };
       const mg = {
         P: { x: P.x, y: P.y },
         G: { x: G.x, y: G.y },
+        H: { x: H.x, y: H.y },
+        M1: { x: M1.x, y: M1.y },
         u: { x: u.x, y: u.y },
         D: { x: D.x, y: D.y },
         edge
       };
       // `c` kept as c1 for preview control fallback; cubic handles in c1/c2
-      return { ok: true, P, G, D, u, side, edge, c: c1, c1, c2, rampPts, paintPts, rampLen, T, mg };
+      return { ok: true, P, G, H, M1, D, u, side, edge, c: c1, c1, c2, rampPts, paintPts, rampLen, T, mg, need };
     }
 
-    // Walk downstream from the join collecting road pieces for the accel lane.
-    function traceMergeAccel(seg, P, D) {
+    // Walk downstream from the gore tip collecting main-road pieces until the
+    // zipper needs (parallel + taper) fit, so M1 can land on the through road.
+    function traceMergeAccel(seg, P, D, needLen) {
       const fail = reason => ({ ok: false, reason });
+      const want = (needLen != null && isFinite(needLen)) ? needLen : mergeZipperNeed();
       const slen = segmentLength(seg) || 1;
       const T = { x: (seg.endNode.x - seg.startNode.x) / slen, y: (seg.endNode.y - seg.startNode.y) / slen };
       let fwd = (T.x * D.x + T.y * D.y) >= 0;
@@ -7095,15 +7173,14 @@
         visited.add(curSeg.id);
         const dirs = getRoadDirs(curSeg);
         const flows = fwd ? dirs.lanesOut > 0 : dirs.lanesIn > 0;
-        const laneNow = fwd ? dirs.lanesOut : dirs.lanesIn;
-        if (!flows || laneNow + 1 > MAX_DIR_LANES) {
-          if (!pieces.length) return fail(!flows ? 'road does not flow that way' : 'road already has the maximum lanes');
+        if (!flows) {
+          if (!pieces.length) return fail('road does not flow that way');
           break;
         }
         const len = Math.hypot(toPt.x - from.x, toPt.y - from.y);
         pieces.push({ seg: curSeg, from: { x: from.x, y: from.y }, to: { x: toPt.x, y: toPt.y }, len, fwd });
         acc += len;
-        if (acc >= MERGE_ACCEL_LEN) break;
+        if (acc >= want) break;
 
         const nd = nodes.get(getNodeKey(toPt.x, toPt.y));
         if (!nd || nd.count !== 2) { hitEnd = true; break; }
@@ -7115,9 +7192,9 @@
         toPt = fwd ? { x: nxt.endNode.x, y: nxt.endNode.y } : { x: nxt.startNode.x, y: nxt.startNode.y };
       }
 
-      if (acc > MERGE_ACCEL_LEN) {
+      if (acc > want) {
         const last = pieces[pieces.length - 1];
-        const need = MERGE_ACCEL_LEN - (acc - last.len);
+        const need = want - (acc - last.len);
         if (need < 4 && pieces.length > 1) {
           acc -= last.len;
           pieces.pop();
@@ -7133,9 +7210,9 @@
         }
       }
       if (!pieces.length || acc < MERGE_MIN_ACCEL) {
-        return fail('not enough road downstream for an acceleration lane (need ' + MERGE_MIN_ACCEL + '+ units)');
+        return fail('not enough road downstream for an added lane (need ' + MERGE_MIN_ACCEL + '+ units)');
       }
-      return { ok: true, pieces, total: acc, hitEnd };
+      return { ok: true, pieces, total: acc, hitEnd, M1: pieces.length ? { x: pieces[pieces.length - 1].to.x, y: pieces[pieces.length - 1].to.y } : null };
     }
 
     function buildMergePreview(start, tgt, end) {
@@ -7143,14 +7220,31 @@
       let reason = plan.ok ? '' : plan.reason;
       let trace = null;
       if (plan.ok) {
-        trace = traceMergeAccel(tgt, plan.P, plan.D);
+        trace = traceMergeAccel(tgt, plan.P, plan.D, plan.need);
         if (!trace.ok) reason = trace.reason;
       }
       const ok = plan.ok && trace && trace.ok;
+      // Preview: parallel lane, then a long diagonal V into the main road.
       const accel = [];
+      let link = null;
+      let Hpt = null;
       if (ok) {
-        accel.push({ x: plan.P.x, y: plan.P.y });
-        trace.pieces.forEach(p => accel.push({ x: p.to.x, y: p.to.y }));
+        const m1 = trace.M1 || plan.M1;
+        const off = plan.edge + halfLaneApprox();
+        const span = mergeTaperSpan(trace.total);
+        const back = mergePointBack(trace.pieces, span);
+        Hpt = {
+          x: back.x + plan.u.x * off,
+          y: back.y + plan.u.y * off
+        };
+        accel.push({ x: plan.G.x, y: plan.G.y });
+        accel.push(Hpt);
+        const nearOff = Math.max(halfLaneApprox(), off - (typeof LANE_OFFSET === 'number' ? LANE_OFFSET : 4));
+        accel.push({
+          x: m1.x + plan.u.x * nearOff,
+          y: m1.y + plan.u.y * nearOff
+        });
+        link = null;
       }
       const tx = plan.ok ? plan.G.x : end.x;
       const ty = plan.ok ? plan.G.y : end.y;
@@ -7189,11 +7283,13 @@
         gradeCrossings: [],
         crossingGrade: buildCrossingGrade,
         merge: {
-          ok, reason, accel, gore,
+          ok, reason, accel, gore, link,
           side: plan.side || null,
           total: trace && trace.ok ? trace.total : 0,
           P: plan.ok ? { x: plan.P.x, y: plan.P.y } : { x: end.x, y: end.y },
           G: plan.ok ? { x: plan.G.x, y: plan.G.y } : null,
+          H: Hpt,
+          M1: ok ? (trace.M1 || plan.M1) : null,
           edge: plan.ok ? plan.edge : 0,
           u: plan.ok ? { x: plan.u.x, y: plan.u.y } : null,
           D: plan.ok ? { x: plan.D.x, y: plan.D.y } : null
@@ -7222,6 +7318,18 @@
         c.strokeStyle = col + '0.85)';
         c.lineWidth = 1.1;
         c.setLineDash([3, 2.5]);
+        c.stroke();
+        c.setLineDash([]);
+        c.restore();
+      }
+      if (m.ok && m.link && m.link.length === 2) {
+        c.save();
+        c.strokeStyle = col + '0.7)';
+        c.lineWidth = 0.8;
+        c.setLineDash([2, 2]);
+        c.beginPath();
+        c.moveTo(m.link[0].x, m.link[0].y);
+        c.lineTo(m.link[1].x, m.link[1].y);
         c.stroke();
         c.setLineDash([]);
         c.restore();
@@ -7260,7 +7368,7 @@
       c.textAlign = 'left';
       c.textBaseline = 'top';
       c.fillText(
-        m.ok ? ('merge · accel ' + Math.round(m.total) + ' px') : 'cannot merge here',
+        m.ok ? ('merge · zipper ' + Math.round(m.total) + ' px') : 'cannot merge here',
         ring.x + 8, ring.y + 6
       );
       c.restore();
@@ -7291,6 +7399,7 @@
     }
 
     // ---- forced lane connections ----
+    // Taper (or legacy ramp) yields into the continuing through; upstream stays in lane.
     function applyMergeJunctionExits(nodeKey) {
       const mj = getMergeJunction(nodeKey);
       if (!mj) return;
@@ -7301,9 +7410,23 @@
       const acLanes = mergeFlowLanesLR(mj.accel, accFwd);
       if (!upLanes.length || !acLanes.length) return;
       const right = mj.side === 'right';
+
+      if (mj.kind === 'taper') {
+        // Zipper close-in: added lane → nearest (outer) continuing lane
+        const outer = right ? acLanes[acLanes.length - 1] : acLanes[0];
+        setLaneExitOverride(nodeKey, { segId: mj.ramp.id, laneIdx: 0 },
+          [{ segId: mj.accel.id, laneIdx: outer }]);
+        upLanes.forEach((li, i) => {
+          const target = acLanes[mergeMapRatio(i, upLanes.length, acLanes.length)];
+          setLaneExitOverride(nodeKey, { segId: mj.up.id, laneIdx: li },
+            [{ segId: mj.accel.id, laneIdx: target }]);
+        });
+        return;
+      }
+
+      // Legacy nose join onto a widened accel bed
       const accelIdx = right ? acLanes[acLanes.length - 1] : acLanes[0];
       const through = right ? acLanes.slice(0, -1) : acLanes.slice(1);
-
       setLaneExitOverride(nodeKey, { segId: mj.ramp.id, laneIdx: 0 },
         [{ segId: mj.accel.id, laneIdx: accelIdx }]);
       upLanes.forEach((li, i) => {
@@ -7348,49 +7471,39 @@
     function placeMergeRamp(fr, tgt, x, y) {
       const plan = computeMergePlan(fr, tgt, x, y);
       if (!plan.ok) { setMergeHint(plan.reason); return false; }
-      const trace = traceMergeAccel(tgt, plan.P, plan.D);
+      const trace = traceMergeAccel(tgt, plan.P, plan.D, plan.need);
       if (!trace.ok) { setMergeHint(trace.reason); return false; }
 
       const gid = 'm' + (mergeGroupCounter++) + '_' + Date.now().toString(36);
-      const P = plan.P;
-      const origStart = { x: tgt.startNode.x, y: tgt.startNode.y };
-      const T = plan.T;
-      const downFwd = (T.x * plan.D.x + T.y * plan.D.y) >= 0;
+      const G = plan.G;
 
-      // 1) split the through road at the join
-      const m0Key = splitSegmentAtPoint(tgt, P.x, P.y);
-      const m0 = nodes.get(m0Key);
-      const halves = (m0 && m0.segments) ? m0.segments.slice() : [];
-      const halfA = halves.find(s => mergeSameNode(s.startNode, origStart) && mergeSameNode(s.endNode, P));
-      const halfB = halves.find(s => mergeSameNode(s.startNode, P) && !mergeSameNode(s.endNode, P) && s !== halfA);
-      const firstDown = downFwd ? halfB : halfA;
-      if (!firstDown) { setMergeHint('could not split road'); return false; }
-      trace.pieces[0].seg = firstDown;
-
-      // 2) cut the last piece at the taper end
+      // 1) M1 is the tip of the V, on the main road. H is upstream of that,
+      //    still beside the road, so H→M1 is a long shallow diagonal.
       const lastP = trace.pieces[trace.pieces.length - 1];
       if (lastP.cut) {
         splitSegmentAtPoint(lastP.seg, lastP.cut.x, lastP.cut.y);
         const part = findSegmentBetweenPoints(lastP.from, lastP.cut);
         if (part) lastP.seg = part;
       }
+      const M1 = { x: lastP.to.x, y: lastP.to.y };
+      const laneOff = plan.edge + LANE_OFFSET * 0.5;
+      const span = mergeTaperSpan(trace.total);
+      const back = mergePointBack(trace.pieces, span);
+      const H = {
+        x: quantizeCoord(back.x + plan.u.x * laneOff),
+        y: quantizeCoord(back.y + plan.u.y * laneOff)
+      };
+      // Ensure a node exists on the main at M1 (split if still mid-segment)
+      let m1Key = getNodeKey(M1.x, M1.y);
+      if (!nodes.get(m1Key) || !nodes.get(m1Key).count) {
+        m1Key = splitSegmentAtPoint(lastP.seg, M1.x, M1.y) || m1Key;
+      }
 
-      // 3) +1 lane on the flow side, tag accel
-      trace.pieces.forEach(pc => {
-        const d = getRoadDirs(pc.seg);
-        let li = d.lanesIn, lo = d.lanesOut;
-        if (pc.fwd) lo++; else li++;
-        applySegmentLaneConfig(pc.seg, li, lo);
-        pc.seg.merge = { role: 'accel', gid, side: plan.side, add: pc.fwd ? 'out' : 'in' };
-      });
-
-      // 4) ramp (one-way) — visible path to G; stubbed G→P nose for the join node
+      // 2) Ramp (one-way) — cubic path ends at G (added-lane center)
       const keepIn = currentLanesIn, keepOut = currentLanesOut;
       currentLanesIn = 0;
       currentLanesOut = 1;
-      let lastRamp = null;
       const paintEnd = plan.paintPts[plan.paintPts.length - 1];
-      const G = plan.G;
       const rampMeta = {
         role: 'ramp', gid, side: plan.side,
         D: { x: plan.D.x, y: plan.D.y },
@@ -7398,88 +7511,128 @@
           x1: plan.paintPts[0].x, y1: plan.paintPts[0].y,
           c1x: plan.c1.x, c1y: plan.c1.y,
           c2x: plan.c2.x, c2y: plan.c2.y,
-          // Legacy quadratic fields (midpoint of handles) for older paint paths
           cx: plan.c1.x, cy: plan.c1.y,
           x2: paintEnd.x, y2: paintEnd.y
         },
         mg: JSON.parse(JSON.stringify(plan.mg))
       };
       const rampSegs = [];
+      let lastRamp = null;
       for (let i = 0; i < plan.rampPts.length - 1; i++) {
         const a = plan.rampPts[i], b = plan.rampPts[i + 1];
+        pendingSegmentMerge = rampMeta;
         const s = addSegmentBetween(a.x, a.y, b.x, b.y);
+        pendingSegmentMerge = null;
         if (s) {
           rampSegs.push(s);
           lastRamp = s;
         }
       }
-      // Nose: graph-only link from accel center G into through join P.
-      // Paint skips ramp chords; stub both ends so shorten collapses it.
-      let noseSeg = null;
-      if (lastRamp && !mergeSameNode(G, P)) {
-        pendingSegmentMerge = rampMeta;
-        noseSeg = addSegmentBetween(G.x, G.y, P.x, P.y);
-        pendingSegmentMerge = null;
-        if (noseSeg) {
-          rampSegs.push(noseSeg);
-          lastRamp = noseSeg;
-        }
+      if (!lastRamp) {
+        currentLanesIn = keepIn;
+        currentLanesOut = keepOut;
+        setMergeHint('ramp failed');
+        return false;
       }
+      rampSegs.forEach(s => { s.merge = JSON.parse(JSON.stringify(rampMeta)); });
+
+      // 3) Parallel added lane G → H (zipper run — not an intersection)
+      const accelMeta = { role: 'accel', gid, side: plan.side, zipper: true };
+      pendingSegmentMerge = accelMeta;
+      const accelSeg = addSegmentBetween(G.x, G.y, H.x, H.y);
+      pendingSegmentMerge = null;
+      if (!accelSeg) {
+        currentLanesIn = keepIn;
+        currentLanesOut = keepOut;
+        setMergeHint('added lane failed');
+        return false;
+      }
+      accelSeg.merge = JSON.parse(JSON.stringify(accelMeta));
+
+      // 4) V runs to the centerline node, but paint and lane nodes stop
+      //    at the nearest lane (tipInset). No extra link past that lane.
+      const nearOff = Math.max(LANE_OFFSET * 0.5, laneOff - LANE_OFFSET);
+      const segLen = Math.hypot(M1.x - H.x, M1.y - H.y) || 1;
+      const tipInset = laneOff > 0.5 ? segLen * (nearOff / laneOff) : 0;
+      const taperMeta = { role: 'taper', gid, side: plan.side, tipInset: tipInset };
+      pendingSegmentMerge = taperMeta;
+      const taperSeg = addSegmentBetween(H.x, H.y, M1.x, M1.y);
       pendingSegmentMerge = null;
       currentLanesIn = keepIn;
       currentLanesOut = keepOut;
-      if (!lastRamp) { setMergeHint('ramp failed'); return false; }
-      rampSegs.forEach(s => {
-        s.merge = JSON.parse(JSON.stringify(rampMeta));
-        if (noseSeg && s === noseSeg) s.merge.nose = true;
-      });
-      lastRamp.merge = rampSegs[rampSegs.length - 1].merge;
+      if (!taperSeg) {
+        setMergeHint('taper failed');
+        return false;
+      }
+      taperSeg.merge = JSON.parse(JSON.stringify(taperMeta));
 
-      // 5) forced exits at join + taper
-      applyMergeJoinStubs(m0Key);
-      applyMergeJunctionExits(m0Key);
-      const m1Key = getNodeKey(lastP.to.x, lastP.to.y);
-      applyMergeTaperExits(m1Key, lastP.seg, plan.side);
+      // 5) Taper junction controls + forced exits (only junction in the merge)
+      m1Key = getNodeKey(M1.x, M1.y);
+      applyMergeJoinStubs(m1Key);
+      applyMergeJunctionExits(m1Key);
+      applyMergeJunctionControls(m1Key);
 
       // 6) refresh
-      [m0Key, m1Key].forEach(k => refreshJunctionVisuals(k));
-      trace.pieces.forEach(pc => redrawSegment(pc.seg));
+      const gKey = getNodeKey(G.x, G.y);
+      const hKey = getNodeKey(H.x, H.y);
+      [gKey, hKey, m1Key].forEach(k => refreshJunctionVisuals(k));
+      redrawSegment(accelSeg);
+      redrawSegment(taperSeg);
       if (typeof rebuildAllieGraph === 'function') rebuildAllieGraph();
       return true;
     }
 
-    // Undo a merge group: clear tags/exits and drop the +1 accel lane.
+    // Undo a merge group: clear tags/exits, drop legacy +1 lanes, remove zipper segs.
+    let _cleaningMergeGid = null;
     function cleanupMergeGroup(gid) {
-      if (!gid) return;
-      const group = segments.filter(s => s.merge && s.merge.gid === gid);
-      const downs = group.filter(s => isMergeDownRole(s.merge.role));
-      const boundary = new Set();
-      downs.forEach(s => {
-        [s.startNode, s.endNode].forEach(p => {
-          const key = getNodeKey(p.x, p.y);
-          const nd = nodes.get(key);
-          if (!nd) return;
-          if (nd.segments.some(o => !(o.merge && o.merge.gid === gid && isMergeDownRole(o.merge.role)))) {
-            boundary.add(key);
-          }
+      if (!gid || _cleaningMergeGid === gid) return;
+      _cleaningMergeGid = gid;
+      try {
+        const group = segments.filter(s => s.merge && s.merge.gid === gid);
+        const boundary = new Set();
+        group.forEach(s => {
+          [s.startNode, s.endNode].forEach(p => {
+            const key = getNodeKey(p.x, p.y);
+            const nd = nodes.get(key);
+            if (!nd) return;
+            if (nd.segments.some(o => !(o.merge && o.merge.gid === gid))) boundary.add(key);
+          });
         });
-      });
-      boundary.forEach(key => {
-        const nd = nodes.get(key);
-        if (nd) nd.segments.forEach(s => clearSegEndExits(s, key));
-      });
-      group.forEach(s => {
-        const role = s.merge.role;
-        const add = s.merge.add;
-        delete s.merge;
-        if (role === 'accel' && add) {
+        boundary.forEach(key => {
+          const nd = nodes.get(key);
+          if (nd) nd.segments.forEach(s => clearSegEndExits(s, key));
+        });
+
+        // Zipper added-lane + taper are dedicated one-ways — remove with the ramp
+        const removeSegs = group.filter(s =>
+          s.merge.role === 'ramp'
+          || s.merge.role === 'taper'
+          || (s.merge.role === 'accel' && s.merge.zipper)
+        );
+        // Legacy widened-through accel: keep the road, just drop the extra lane
+        const legacyAccel = group.filter(s => s.merge.role === 'accel' && s.merge.add && !s.merge.zipper);
+
+        legacyAccel.forEach(s => {
+          const add = s.merge.add;
+          delete s.merge;
           const d = getRoadDirs(s);
           let li = d.lanesIn, lo = d.lanesOut;
           if (add === 'out') lo = Math.max(0, lo - 1); else li = Math.max(0, li - 1);
           if (li + lo > 0) applySegmentLaneConfig(s, li, lo);
-        }
-      });
-      boundary.forEach(key => refreshJunctionVisuals(key));
+        });
+
+        // Clear tags first so nested removeSegment calls don't re-enter
+        removeSegs.forEach(s => { delete s.merge; });
+        removeSegs.forEach(s => {
+          if (segments.includes(s)) removeSegment(s);
+        });
+
+        boundary.forEach(key => {
+          if (nodes.has(key)) refreshJunctionVisuals(key);
+        });
+      } finally {
+        _cleaningMergeGid = null;
+      }
     }
 
     function handleClick(event) {
@@ -8370,869 +8523,17 @@
       setRefOverlayFromBounds(bounds, mapPickerLayer);
     }
 
-    // ============================================================
-    // MAP SAVE / LOAD
-    // ============================================================
-    const MAPS_STORAGE_KEY = 'trafficSim3_8_saved_maps';
-    let currentMapName = null;
-
-    function setMapsStatus(msg) {
-      const el = document.getElementById('maps-status');
-      if (el) el.textContent = msg || '';
-    }
-
-    function readMapsStore() {
-      try {
-        const raw = localStorage.getItem(MAPS_STORAGE_KEY);
-        if (!raw) return { maps: {}, lastLoaded: null };
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object') return { maps: {}, lastLoaded: null };
-        if (!parsed.maps || typeof parsed.maps !== 'object') parsed.maps = {};
-        return parsed;
-      } catch (e) {
-        return { maps: {}, lastLoaded: null };
-      }
-    }
-
-    function writeMapsStore(store) {
-      localStorage.setItem(MAPS_STORAGE_KEY, JSON.stringify(store));
-    }
-
-    function refreshMapListUI(selectName) {
-      const store = readMapsStore();
-      const sel = document.getElementById('map-list');
-      if (!sel) return;
-      const names = Object.keys(store.maps).sort((a, b) => a.localeCompare(b));
-      sel.innerHTML = names.length
-        ? names.map(n => '<option value="' + n.replace(/"/g, '&quot;') + '">' + n + '</option>').join('')
-        : '<option value="">(no saved maps)</option>';
-      const pick = selectName || store.lastLoaded || names[0] || '';
-      if (pick && names.includes(pick)) sel.value = pick;
-      const nameInput = document.getElementById('map-name');
-      if (nameInput && !nameInput.value && pick) nameInput.value = pick;
-    }
-
-    function applyMapSettingsUI() {
-      const uturnBtn = document.getElementById('btn-uturn');
-      if (uturnBtn) {
-        if (!uturnBtn.querySelector('img, svg, .sign, .ico')) {
-          uturnBtn.textContent = includeUturns ? 'On' : 'Off';
-        }
-        uturnBtn.classList.toggle('active', includeUturns);
-        uturnBtn.classList.toggle('on', includeUturns);
-        uturnBtn.setAttribute('aria-pressed', includeUturns ? 'true' : 'false');
-      }
-      const commonBtn = document.getElementById('btn-common');
-      if (commonBtn) {
-        if (!commonBtn.querySelector('img, svg, .sign, .ico')) {
-          commonBtn.textContent = commonSense ? 'On' : 'Off';
-        }
-        commonBtn.classList.toggle('active', commonSense);
-        commonBtn.classList.toggle('on', commonSense);
-        commonBtn.setAttribute('aria-pressed', commonSense ? 'true' : 'false');
-      }
-    }
-
-    function serializeMapSignals() {
-      const out = {};
-      nodes.forEach((nd, key) => {
-        if (!nd.signal || nd.count < 3) return;
-        const sig = nd.signal;
-        out[key] = {
-          enabled: sig.enabled,
-          rightOnRed: sig.rightOnRed,
-          protectedLeft: sig.protectedLeft,
-          leftModePolicy: sig.leftModePolicy || 'auto',
-          leftModeBySeg: Object.assign({}, sig.leftModeBySeg || {}),
-          groupGreen: (sig.groupGreen || []).slice(),
-          timingManual: !!sig.timingManual,
-          signalManual: !!sig.signalManual,
-          timing: Object.assign({}, sig.timing || {}),
-          overrides: [...(sig.overrides instanceof Map ? sig.overrides.entries() : Object.entries(sig.overrides || {}))],
-          phaseIndex: sig.phaseIndex || 0,
-          phaseT: sig.phaseT || 0
-        };
-      });
-      return out;
-    }
-
-    function serializeLaneTurns() {
-      const out = {};
-      nodes.forEach((nd, key) => {
-        if (!nd.laneTurns) return;
-        const entries = Object.keys(nd.laneTurns);
-        if (!entries.length) return;
-        out[key] = Object.assign({}, nd.laneTurns);
-      });
-      return out;
-    }
-
-    function serializeApproachControls() {
-      const out = {};
-      nodes.forEach((nd, key) => {
-        if (!nd.approachControls) return;
-        const bag = {};
-        Object.keys(nd.approachControls).forEach(sid => {
-          const t = nd.approachControls[sid];
-          if (t === 'stop' || t === 'yield' || t === 'row') bag[sid] = t;
-        });
-        if (!Object.keys(bag).length) return;
-        out[key] = bag;
-        if (nd.controlPresetIdx != null) out[key]._preset = nd.controlPresetIdx;
-        if (nd.controlsManual) out[key]._manual = 1;
-      });
-      return out;
-    }
-
-    function applySavedApproachControls(saved) {
-      if (!saved || typeof saved !== 'object') return;
-      Object.keys(saved).forEach(key => {
-        const nd = nodes.get(key);
-        if (!nd) return;
-        const bag = saved[key] || {};
-        nd.approachControls = {};
-        Object.keys(bag).forEach(sid => {
-          if (sid === '_preset') {
-            nd.controlPresetIdx = bag._preset | 0;
-            return;
-          }
-          if (sid === '_manual') {
-            nd.controlsManual = !!bag._manual;
-            return;
-          }
-          const t = bag[sid];
-          if (t === 'stop' || t === 'yield' || t === 'row') {
-            nd.approachControls[String(sid)] = t;
-          }
-        });
-        if (bag._manual == null) {
-          nd.controlsManual = junctionHasApproachControls(nd);
-        }
-        disableSignalsForControls(nd);
-      });
-    }
-
-    function applySavedLaneTurns(saved) {
-      if (!saved || typeof saved !== 'object') return;
-      Object.keys(saved).forEach(key => {
-        const nd = nodes.get(key);
-        if (!nd) return;
-        const bag = Object.assign({}, saved[key] || {});
-        nd.laneTurns = bag;
-        // Migrate legacy "segId:laneIdx" → segment.laneTurnsStart/End
-        Object.keys(bag).forEach(lk => {
-          const parts = lk.split(':');
-          const segId = Number(parts[0]);
-          const laneIdx = parts[1];
-          const mode = bag[lk];
-          if (!isFinite(segId) || laneIdx == null || !mode) return;
-          const seg = findSegmentById(segId);
-          if (!seg) return;
-          const [nx, ny] = key.split(',').map(Number);
-          const atStart = seg.startNode.x === nx && seg.startNode.y === ny;
-          const store = getSegmentApproachTurns(seg, atStart);
-          store[String(laneIdx)] = mode;
-        });
-      });
-    }
-
-    function serializeRefOverlay() {
-      if (!refOverlay.active) return null;
-      return {
-        layer: refOverlay.layer,
-        west: refOverlay.west,
-        south: refOverlay.south,
-        east: refOverlay.east,
-        north: refOverlay.north,
-        x: refOverlay.x,
-        y: refOverlay.y,
-        w: refOverlay.w,
-        h: refOverlay.h,
-        baseW: refOverlay.baseW,
-        baseH: refOverlay.baseH,
-        scaleMul: refOverlay.scaleMul,
-        aspect: refOverlay.aspect,
-        rotation: refOverlay.rotation,
-        opacity: refOverlay.opacity,
-        visible: refOverlay.visible,
-        locked: refOverlay.locked
-      };
-    }
-
-    function applySavedRefOverlay(saved) {
-      if (!saved || typeof saved !== 'object' || saved.west == null) {
-        clearRefOverlay();
-        return;
-      }
-      refOverlay.active = true;
-      refOverlay.layer = saved.layer || 'satellite';
-      refOverlay.west = saved.west;
-      refOverlay.south = saved.south;
-      refOverlay.east = saved.east;
-      refOverlay.north = saved.north;
-      refOverlay.x = saved.x;
-      refOverlay.y = saved.y;
-      refOverlay.w = saved.w;
-      refOverlay.h = saved.h;
-      refOverlay.baseW = saved.baseW || saved.w;
-      refOverlay.baseH = saved.baseH || saved.h;
-      refOverlay.scaleMul = saved.scaleMul != null ? saved.scaleMul : 1;
-      refOverlay.aspect = saved.aspect || (refOverlay.w / Math.max(1, refOverlay.h));
-      refOverlay.rotation = saved.rotation || 0;
-      refOverlay.opacity = saved.opacity != null ? saved.opacity : 0.7;
-      refOverlay.visible = saved.visible !== false;
-      refOverlay.locked = saved.locked !== false;
-      refOverlay.editing = false;
-      refOverlayDrag = null;
-      destroyRefLiveMap();
-      renderRefOverlay();
-      updateRefOverlayUI();
-      setTraceStatus('Overlay restored · ' + (refOverlay.locked ? 'locked' : 'Adjust to tweak'));
-    }
-
-    function serializeCurrentMap(name) {
-      const dirs = s => getRoadDirs(s);
-      return {
-        version: 1,
-        name: name || currentMapName || 'Untitled',
-        savedAt: new Date().toISOString(),
-        includeUturns,
-        commonSense,
-        segmentCounter,
-        segments: segments.map(s => {
-          const d = dirs(s);
-          const out = {
-            id: s.id,
-            startNode: { x: s.startNode.x, y: s.startNode.y },
-            endNode: { x: s.endNode.x, y: s.endNode.y },
-            lanesIn: s.lanesIn != null ? s.lanesIn : d.lanesIn,
-            lanesOut: s.lanesOut != null ? s.lanesOut : d.lanesOut,
-            laneCount: s.laneCount != null ? s.laneCount : (d.lanesIn + d.lanesOut)
-          };
-          if (s.stubInsetStart != null) out.stubInsetStart = s.stubInsetStart;
-          if (s.stubInsetEnd != null) out.stubInsetEnd = s.stubInsetEnd;
-          if (s.laneTurnsStart && Object.keys(s.laneTurnsStart).length) {
-            out.laneTurnsStart = Object.assign({}, s.laneTurnsStart);
-          }
-          if (s.laneTurnsEnd && Object.keys(s.laneTurnsEnd).length) {
-            out.laneTurnsEnd = Object.assign({}, s.laneTurnsEnd);
-          }
-          if (s.laneExitsStart && Object.keys(s.laneExitsStart).length) {
-            out.laneExitsStart = JSON.parse(JSON.stringify(s.laneExitsStart));
-          }
-          if (s.laneExitsEnd && Object.keys(s.laneExitsEnd).length) {
-            out.laneExitsEnd = JSON.parse(JSON.stringify(s.laneExitsEnd));
-          }
-          if (s.underpasses && s.underpasses.length) {
-            out.underpasses = s.underpasses.map(u => ({
-              t0: u.t0, t1: u.t1, otherId: u.otherId, x: u.x, y: u.y
-            }));
-          }
-          if (s.merge) out.merge = JSON.parse(JSON.stringify(s.merge));
-          return out;
-        }),
-        signals: serializeMapSignals(),
-        laneTurns: serializeLaneTurns(), // legacy junction-keyed format
-        approachControls: serializeApproachControls(),
-        spawners: typeof exportMapSpawners === 'function' ? exportMapSpawners() : [],
-        parking: typeof serializeParking === 'function' ? serializeParking() : [],
-        parkingCounter: typeof parkingCounter !== 'undefined' ? parkingCounter : 1,
-        zones: typeof serializeZones === 'function' ? serializeZones() : [],
-        zoneCounter: typeof zoneCounter !== 'undefined' ? zoneCounter : 1,
-        refOverlay: serializeRefOverlay()
-      };
-    }
-
-    function rebuildNodesFromSegments() {
-      nodes = new Map();
-      segments.forEach(seg => {
-        const startKey = getNodeKey(seg.startNode.x, seg.startNode.y);
-        const endKey = getNodeKey(seg.endNode.x, seg.endNode.y);
-        if (!nodes.has(startKey)) nodes.set(startKey, { count: 0, segments: [] });
-        if (!nodes.has(endKey)) nodes.set(endKey, { count: 0, segments: [] });
-        nodes.get(startKey).segments.push(seg);
-        nodes.get(startKey).count++;
-        nodes.get(endKey).segments.push(seg);
-        nodes.get(endKey).count++;
-        seg.lineElements = [];
-      });
-    }
-
-    function clearRoadNetwork() {
-      if (isBuilding()) cancelBuild();
-      if (buildMode) setBuildMode(false);
-      if (deleteMode) setDeleteMode(false);
-      if (upgradeMode) setUpgradeMode(false);
-      if (typeof driveMode !== 'undefined' && driveMode && typeof toggleDriveMode === 'function') toggleDriveMode();
-      if (typeof resetSimulationForMapLoad === 'function') resetSimulationForMapLoad();
-      if (typeof clearParking === 'function') clearParking(false);
-      if (typeof clearZones === 'function') clearZones(false);
-      segments = [];
-      nodes = new Map();
-      segmentCounter = 1;
-      ghostPreview = null;
-      cursorSnap = null;
-      startMarker = null;
-      approachHandleHover = null;
-      hoveredLaneNode = null;
-      clearSelectedEdge();
-      cancelEdgeEndDrag();
-      if (typeof clearSignalSelection === 'function') clearSignalSelection();
-    }
-
-    function applySavedSignals(savedSignals) {
-      if (!savedSignals || typeof savedSignals !== 'object') return;
-      Object.keys(savedSignals).forEach(key => {
-        const nd = nodes.get(key);
-        const sd = savedSignals[key];
-        if (!nd || !sd) return;
-
-        const timing = Object.assign(
-          {},
-          typeof DEFAULT_TIMING !== 'undefined' ? DEFAULT_TIMING : { green: 8, yellow: 3.2, allRed: 1.6, protLeft: 4.5 },
-          sd.timing || {}
-        );
-        const overrides = new Map(Array.isArray(sd.overrides) ? sd.overrides : Object.entries(sd.overrides || {}));
-
-        // Live junction already has heads (traffic-state restore) — patch in place.
-        // Never replace the object: that wiped heads/DOM links and killed the lights.
-        if (nd.signal && nd.signal.heads && nd.signal.heads.length) {
-          const sig = nd.signal;
-          sig.enabled = sd.enabled !== false;
-          sig.rightOnRed = sd.rightOnRed !== false;
-          sig.protectedLeft = !!sd.protectedLeft;
-          sig.leftModePolicy = sd.leftModePolicy || 'auto';
-          sig.leftModeBySeg = Object.assign({}, sd.leftModeBySeg || {});
-          sig.groupGreen = Array.isArray(sd.groupGreen) ? sd.groupGreen.slice() : [];
-          sig.timingManual = !!sd.timingManual;
-          sig.signalManual = !!sd.signalManual;
-          sig.timing = timing;
-          sig.overrides = overrides;
-          if (typeof rebuildPhaseRing === 'function') rebuildPhaseRing(sig);
-          const nPhases = (sig.phases && sig.phases.length) || 1;
-          sig.phaseIndex = Math.max(0, Math.min((sd.phaseIndex || 0) | 0, nPhases - 1));
-          sig.phaseT = Math.max(0, sd.phaseT || 0);
-          sig._paintKey = null;
-          for (let i = 0; i < sig.heads.length; i++) {
-            sig.heads[i]._lit = undefined;
-            sig.heads[i]._litForced = undefined;
-          }
-          if (typeof paintSignalLamps === 'function') {
-            paintSignalLamps(sig, !sig.enabled || (typeof signalsEnabled !== 'undefined' && !signalsEnabled));
-          }
-          return;
-        }
-
-        // Map load stub — heads/phases rebuilt later by calculateCurves / syncJunctionSignals
-        nd.signal = {
-          enabled: sd.enabled !== false,
-          rightOnRed: sd.rightOnRed !== false,
-          protectedLeft: !!sd.protectedLeft,
-          leftModePolicy: sd.leftModePolicy || 'auto',
-          leftModeBySeg: Object.assign({}, sd.leftModeBySeg || {}),
-          groupGreen: Array.isArray(sd.groupGreen) ? sd.groupGreen.slice() : [],
-          timingManual: !!sd.timingManual,
-          signalManual: !!sd.signalManual,
-          timing,
-          heads: [],
-          groups: [],
-          phases: [],
-          phaseIndex: sd.phaseIndex || 0,
-          phaseT: sd.phaseT || 0,
-          overrides
-        };
-      });
-    }
-
-    function loadMapData(data, mapName) {
-      if (!data || !Array.isArray(data.segments)) {
-        setMapsStatus('Invalid map data');
-        return false;
-      }
-      clearRoadNetwork();
-
-      includeUturns = !!data.includeUturns;
-      commonSense = data.commonSense !== false;
-      applyMapSettingsUI();
-
-      segments = data.segments.map(s => ({
-        id: s.id,
-        startNode: { x: s.startNode.x, y: s.startNode.y },
-        endNode: { x: s.endNode.x, y: s.endNode.y },
-        lanesIn: s.lanesIn,
-        lanesOut: s.lanesOut,
-        laneCount: s.laneCount != null ? s.laneCount : ((s.lanesIn || 0) + (s.lanesOut || 0)),
-        stubInsetStart: s.stubInsetStart != null ? s.stubInsetStart : undefined,
-        stubInsetEnd: s.stubInsetEnd != null ? s.stubInsetEnd : undefined,
-        laneTurnsStart: s.laneTurnsStart ? Object.assign({}, s.laneTurnsStart) : {},
-        laneTurnsEnd: s.laneTurnsEnd ? Object.assign({}, s.laneTurnsEnd) : {},
-        laneExitsStart: s.laneExitsStart ? JSON.parse(JSON.stringify(s.laneExitsStart)) : {},
-        laneExitsEnd: s.laneExitsEnd ? JSON.parse(JSON.stringify(s.laneExitsEnd)) : {},
-        underpasses: Array.isArray(s.underpasses)
-          ? s.underpasses.map(u => ({
-            t0: u.t0, t1: u.t1, otherId: u.otherId, x: u.x, y: u.y
-          }))
-          : undefined,
-        merge: s.merge ? JSON.parse(JSON.stringify(s.merge)) : undefined,
-        lineElements: []
-      }));
-
-      const maxId = segments.reduce((m, s) => Math.max(m, s.id || 0), 0);
-      segmentCounter = Math.max((data.segmentCounter || maxId + 1), maxId + 1);
-
-      rebuildNodesFromSegments();
-      applySavedSignals(data.signals);
-      applySavedLaneTurns(data.laneTurns);
-      applySavedApproachControls(data.approachControls);
-
-      // Re-seed merge forced exits (in case an older map only stored merge tags)
-      function reseedMergeExits() {
-        const seenJoin = new Set();
-        const seenTaper = new Set();
-        segments.forEach(seg => {
-          if (!seg.merge) return;
-          if (seg.merge.role === 'ramp') {
-            const joinKey = getNodeKey(seg.endNode.x, seg.endNode.y);
-            if (seenJoin.has(joinKey)) return;
-            seenJoin.add(joinKey);
-            applyMergeJoinStubs(joinKey);
-            applyMergeJunctionExits(joinKey);
-          } else if (seg.merge.role === 'accel') {
-            [seg.startNode, seg.endNode].forEach(p => {
-              const key = getNodeKey(p.x, p.y);
-              if (seenTaper.has(key)) return;
-              const nd = nodes.get(key);
-              if (!nd || nd.count !== 2) return;
-              const other = nd.segments.find(s => s !== seg);
-              if (!other || (other.merge && isMergeDownRole(other.merge.role))) return;
-              seenTaper.add(key);
-              applyMergeTaperExits(key, seg, seg.merge.side);
-            });
-          }
-        });
-      }
-      reseedMergeExits();
-
-      segments.forEach(seg => redrawSegment(seg));
-      nodes.forEach((nd, key) => {
-        if (nodeHasLaneGraph(nd)) refreshJunctionVisuals(key);
-      });
-
-      // Re-apply after heads exist — rebuild can wipe timing greens / enabled via
-      // autoConfigure + early disableSignalsForControls (heads were still empty).
-      applySavedSignals(data.signals);
-      if (data.signals && typeof data.signals === 'object') {
-        Object.keys(data.signals).forEach(key => {
-          const nd = nodes.get(key);
-          if (nd && typeof disableSignalsForControls === 'function') {
-            disableSignalsForControls(nd);
-            if (typeof refreshJunctionControlSigns === 'function') {
-              refreshJunctionControlSigns(key);
-            }
-          }
-        });
-      }
-
-      if (typeof rebuildAllieGraph === 'function') rebuildAllieGraph();
-      if (typeof importMapSpawners === 'function') importMapSpawners(data.spawners || []);
-      if (typeof loadParking === 'function') {
-        loadParking(data.parking || []);
-        if (data.parkingCounter != null) parkingCounter = Math.max(parkingCounter, data.parkingCounter | 0);
-      }
-      if (typeof loadZones === 'function') {
-        loadZones(data.zones || []);
-        if (data.zoneCounter != null && typeof zoneCounter !== 'undefined') {
-          zoneCounter = Math.max(zoneCounter, data.zoneCounter | 0);
-        }
-      }
-
-      applySavedRefOverlay(data.refOverlay);
-
-      currentMapName = mapName || data.name || null;
-      const overlayNote = refOverlay.active ? ' · overlay' : '';
-      setMapsStatus('Loaded · ' + segments.length + ' segments' + overlayNote + (currentMapName ? ' · ' + currentMapName : ''));
-      return true;
-    }
-
-    function saveCurrentMap() {
-      const nameInput = document.getElementById('map-name');
-      const name = (nameInput && nameInput.value.trim()) || currentMapName;
-      if (!name) {
-        setMapsStatus('Enter a map name first');
-        return;
-      }
-      const store = readMapsStore();
-      store.maps[name] = serializeCurrentMap(name);
-      store.lastLoaded = name;
-      writeMapsStore(store);
-      currentMapName = name;
-      refreshMapListUI(name);
-      setMapsStatus('Saved · ' + name);
-    }
-
-    function loadSelectedMap() {
-      const sel = document.getElementById('map-list');
-      const name = sel && sel.value;
-      if (!name) {
-        setMapsStatus('No map selected');
-        return;
-      }
-      const store = readMapsStore();
-      const data = store.maps[name];
-      if (!data) {
-        setMapsStatus('Map not found');
-        refreshMapListUI();
-        return;
-      }
-      if (loadMapData(data, name)) {
-        store.lastLoaded = name;
-        writeMapsStore(store);
-        refreshMapListUI(name);
-        const nameInput = document.getElementById('map-name');
-        if (nameInput) nameInput.value = name;
-      }
-    }
-
-    function deleteSelectedMap() {
-      const sel = document.getElementById('map-list');
-      const name = sel && sel.value;
-      if (!name) return;
-      const store = readMapsStore();
-      if (!store.maps[name]) return;
-      delete store.maps[name];
-      if (store.lastLoaded === name) store.lastLoaded = null;
-      if (currentMapName === name) currentMapName = null;
-      writeMapsStore(store);
-      refreshMapListUI();
-      setMapsStatus('Deleted · ' + name);
-    }
-
-    function newBlankMap() {
-      if (segments.length && !confirm('Clear the current road layout?')) return;
-      loadMapData({
-        version: 1,
-        name: 'Blank',
-        includeUturns: false,
-        commonSense: true,
-        segmentCounter: 1,
-        segments: [],
-        signals: {},
-        spawners: []
-      }, null);
-      currentMapName = null;
-      const nameInput = document.getElementById('map-name');
-      if (nameInput) nameInput.value = '';
-      setMapsStatus('New blank map');
-    }
-
-    function exportMapFile() {
-      const nameInput = document.getElementById('map-name');
-      const name = (nameInput && nameInput.value.trim()) || currentMapName || 'traffic-map';
-      const data = serializeCurrentMap(name);
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name.replace(/[^\w\-]+/g, '_') + '.json';
-      a.click();
-      URL.revokeObjectURL(url);
-      setMapsStatus('Exported · ' + name + '.json');
-    }
-
-    function importMapFile(event) {
-      const file = event.target.files && event.target.files[0];
-      event.target.value = '';
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const data = JSON.parse(reader.result);
-          const name = data.name || file.name.replace(/\.json$/i, '');
-          if (loadMapData(data, name)) {
-            const nameInput = document.getElementById('map-name');
-            if (nameInput) nameInput.value = name;
-            refreshMapListUI(name);
-            setMapsStatus('Imported · ' + name);
-          }
-        } catch (e) {
-          setMapsStatus('Import failed — invalid JSON');
-        }
-      };
-      reader.readAsText(file);
-    }
-
-    refreshMapListUI();
-    updateRefOverlayUI();
   </script>
   <script src="icons.js"></script>
   <script src="signals.js"></script>
   <script src="engine.js"></script>
+  <script src="js/maps/map-store.js"></script>
   <script src="lanes.js"></script>
   <script src="units.js"></script>
   <script src="items.js"></script>
   <script src="paths.js"></script>
   <script src="ui-bridge.js"></script>
-  <script>
-    refreshMapListUI();
-    updateRefOverlayUI();
-
-    // ============================================================
-    // TRAFFIC STATE SAVE / LOAD
-    // ============================================================
-    const TRAFFIC_STATE_KEY = 'trafficSim4_1_traffic_states';
-
-    function setTrafficStateStatus(msg) {
-      const el = document.getElementById('traffic-state-status');
-      if (el) el.textContent = msg || '';
-    }
-
-    function readTrafficStateStore() {
-      try {
-        const raw = localStorage.getItem(TRAFFIC_STATE_KEY);
-        if (!raw) return { states: {}, lastLoaded: null };
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object') return { states: {}, lastLoaded: null };
-        if (!parsed.states || typeof parsed.states !== 'object') parsed.states = {};
-        return parsed;
-      } catch (e) {
-        return { states: {}, lastLoaded: null };
-      }
-    }
-
-    function writeTrafficStateStore(store) {
-      localStorage.setItem(TRAFFIC_STATE_KEY, JSON.stringify(store));
-    }
-
-    function refreshTrafficStateListUI(selectName) {
-      const store = readTrafficStateStore();
-      const sel = document.getElementById('traffic-state-list');
-      if (!sel) return;
-      const names = Object.keys(store.states).sort((a, b) => a.localeCompare(b));
-      sel.innerHTML = names.length
-        ? names.map(n => '<option value="' + n.replace(/"/g, '&quot;') + '">' + n + '</option>').join('')
-        : '<option value="">(no saved states)</option>';
-      const pick = selectName || store.lastLoaded || names[0] || '';
-      if (pick && names.includes(pick)) sel.value = pick;
-      const nameInput = document.getElementById('traffic-state-name');
-      if (nameInput && !nameInput.value && pick) nameInput.value = pick;
-    }
-
-    function showTrafficLoadScreen(pct, info, title) {
-      const screen = document.getElementById('traffic-load-screen');
-      const fill = document.getElementById('tls-fill');
-      const infoEl = document.getElementById('tls-info');
-      const pctEl = document.getElementById('tls-pct');
-      const titleEl = document.getElementById('tls-title');
-      if (!screen) return;
-      screen.classList.add('visible');
-      const p = Math.max(0, Math.min(1, pct || 0));
-      if (fill) fill.style.width = (p * 100).toFixed(1) + '%';
-      if (infoEl && info) infoEl.textContent = info;
-      if (pctEl) pctEl.textContent = Math.round(p * 100) + '%';
-      if (titleEl && title) titleEl.textContent = title;
-    }
-
-    function hideTrafficLoadScreen() {
-      const screen = document.getElementById('traffic-load-screen');
-      if (screen) screen.classList.remove('visible');
-    }
-
-    let applyParkingBusy = false;
-    async function applyParkingToMap() {
-      if (applyParkingBusy) return;
-      if (typeof applyParkingToAllRoads !== 'function') {
-        setMapsStatus('Parking tool not ready');
-        return;
-      }
-      if (!segments || !segments.length) {
-        setMapsStatus('No roads to park');
-        return;
-      }
-      applyParkingBusy = true;
-      showTrafficLoadScreen(0, 'Starting optimization…', 'APPLY PARKING');
-      try {
-        const result = await applyParkingToAllRoads((pct, info) => {
-          showTrafficLoadScreen(pct, info, 'APPLY PARKING');
-        });
-        showTrafficLoadScreen(1, 'Ready · ' + result.spots + ' spots on ' + result.roads + ' roads', 'APPLY PARKING');
-        await new Promise(r => setTimeout(r, 280));
-        hideTrafficLoadScreen();
-        const savedNote = currentMapName ? ' · saved to “' + currentMapName + '”' : ' · Save map to keep';
-        setMapsStatus('Parking applied · ' + result.spots + ' spots · ' + result.roads
-          + (result.eligible != null ? ' / ' + result.eligible : '') + ' roads'
-          + (result.total ? ' · ' + result.total + ' checked' : '')
-          + savedNote);
-      } catch (err) {
-        hideTrafficLoadScreen();
-        setMapsStatus('Parking failed — ' + (err && err.message ? err.message : 'error'));
-      } finally {
-        applyParkingBusy = false;
-      }
-    }
-
-    function saveCurrentTrafficState() {
-      if (typeof exportTrafficState !== 'function') {
-        setTrafficStateStatus('Engine not ready');
-        return;
-      }
-      const nameInput = document.getElementById('traffic-state-name');
-      const list = document.getElementById('traffic-state-list');
-      let name = (nameInput && nameInput.value.trim()) || (list && list.value) || '';
-      if (!name) {
-        name = 'Traffic ' + new Date().toLocaleString();
-        if (nameInput) nameInput.value = name;
-      }
-      const data = exportTrafficState();
-      data.name = name;
-      const store = readTrafficStateStore();
-      store.states[name] = data;
-      store.lastLoaded = name;
-      try {
-        writeTrafficStateStore(store);
-      } catch (e) {
-        setTrafficStateStatus('Save failed — storage full? Try Export instead');
-        return;
-      }
-      refreshTrafficStateListUI(name);
-      setTrafficStateStatus('Saved · ' + (data.cars ? data.cars.length : 0) + ' cars · '
-        + (data.spawners ? data.spawners.length : 0) + ' spawners');
-    }
-
-    async function runTrafficStateLoad(data, label) {
-      if (typeof importTrafficState !== 'function') {
-        setTrafficStateStatus('Engine not ready');
-        return false;
-      }
-      showTrafficLoadScreen(0, 'Starting load…', 'TRAFFIC STATE');
-      try {
-        const result = await importTrafficState(data, (pct, info) => {
-          showTrafficLoadScreen(pct, info, 'TRAFFIC STATE');
-        });
-        // Brief hold on "Ready" so the bar reads complete
-        showTrafficLoadScreen(1, 'Ready · ' + result.cars + ' cars loaded'
-          + (result.skipped ? ' · ' + result.skipped + ' skipped' : ''), 'TRAFFIC STATE');
-        await new Promise(r => setTimeout(r, 280));
-        hideTrafficLoadScreen();
-        setTrafficStateStatus('Loaded' + (label ? ' · ' + label : '') + ' · '
-          + result.cars + ' cars'
-          + (result.skipped ? ' · ' + result.skipped + ' skipped (route mismatch)' : ''));
-        return true;
-      } catch (err) {
-        hideTrafficLoadScreen();
-        setTrafficStateStatus('Load failed — ' + (err && err.message ? err.message : 'error'));
-        return false;
-      }
-    }
-
-    async function loadSelectedTrafficState() {
-      const list = document.getElementById('traffic-state-list');
-      const name = list && list.value;
-      if (!name) {
-        setTrafficStateStatus('Pick a saved state first');
-        return;
-      }
-      const store = readTrafficStateStore();
-      const data = store.states[name];
-      if (!data) {
-        setTrafficStateStatus('State not found');
-        return;
-      }
-      const ok = await runTrafficStateLoad(data, name);
-      if (ok) {
-        store.lastLoaded = name;
-        writeTrafficStateStore(store);
-        const nameInput = document.getElementById('traffic-state-name');
-        if (nameInput) nameInput.value = name;
-        refreshTrafficStateListUI(name);
-      }
-    }
-
-    function deleteSelectedTrafficState() {
-      const list = document.getElementById('traffic-state-list');
-      const name = list && list.value;
-      if (!name) {
-        setTrafficStateStatus('Pick a state to delete');
-        return;
-      }
-      const store = readTrafficStateStore();
-      if (!store.states[name]) return;
-      delete store.states[name];
-      if (store.lastLoaded === name) store.lastLoaded = null;
-      writeTrafficStateStore(store);
-      refreshTrafficStateListUI();
-      setTrafficStateStatus('Deleted · ' + name);
-    }
-
-    function exportTrafficStateFile() {
-      if (typeof exportTrafficState !== 'function') return;
-      const nameInput = document.getElementById('traffic-state-name');
-      const list = document.getElementById('traffic-state-list');
-      const name = (nameInput && nameInput.value.trim()) || (list && list.value) || 'traffic-state';
-      const data = exportTrafficState();
-      data.name = name;
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = name.replace(/[^\w\-]+/g, '_') + '.traffic.json';
-      a.click();
-      URL.revokeObjectURL(a.href);
-      setTrafficStateStatus('Exported · ' + name);
-    }
-
-    function importTrafficStateFile(event) {
-      const file = event.target.files && event.target.files[0];
-      event.target.value = '';
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const data = JSON.parse(reader.result);
-          if (!data || data.kind !== 'trafficState') {
-            setTrafficStateStatus('Import failed — not a traffic state file');
-            return;
-          }
-          const name = data.name || file.name.replace(/\.json$/i, '') || 'Imported state';
-          data.name = name;
-          const store = readTrafficStateStore();
-          store.states[name] = data;
-          store.lastLoaded = name;
-          writeTrafficStateStore(store);
-          refreshTrafficStateListUI(name);
-          const nameInput = document.getElementById('traffic-state-name');
-          if (nameInput) nameInput.value = name;
-          await runTrafficStateLoad(data, name);
-        } catch (e) {
-          setTrafficStateStatus('Import failed — invalid JSON');
-        }
-      };
-      reader.readAsText(file);
-    }
-
-    refreshTrafficStateListUI();
-
-    if (typeof refreshSignalVisibilityUI === 'function') refreshSignalVisibilityUI();
-    if (typeof refreshLaneGraphColorUI === 'function') refreshLaneGraphColorUI();
-    if (typeof refreshAllSignalOpacities === 'function') refreshAllSignalOpacities();
-    // Sync Signals master button with restored localStorage preference
-    (function syncSignalsMasterUI() {
-      if (typeof signalsEnabled === 'undefined') return;
-      const btn = document.getElementById('btn-signals');
-      if (!btn) return;
-      btn.textContent = signalsEnabled ? 'On' : 'Off';
-      btn.classList.toggle('active', !!signalsEnabled);
-    })();
-
-    (function tryAutoLoadLastMap() {
-      const store = readMapsStore();
-      if (store.lastLoaded && store.maps[store.lastLoaded]) {
-        loadMapData(store.maps[store.lastLoaded], store.lastLoaded);
-        refreshMapListUI(store.lastLoaded);
-        const nameInput = document.getElementById('map-name');
-        if (nameInput) nameInput.value = store.lastLoaded;
-      }
-    })();
-
-    resizeSimCanvas();
-  </script>
+  <script src="js/maps/traffic-state-ui.js"></script>
+  <script src="js/boot.js"></script>
 </body>
 </html>
