@@ -2601,9 +2601,10 @@
         const [nx, ny] = nodeKey.split(',').map(Number);
         if (!pointInView(nx, ny, vp, NODE_R * 4 + 30)) return;
         // Junction footprint marker (dashed circle / square) intentionally not drawn.
-        // Merge nose: no lane-graph chrome unless actively path-editing (plan: furniture-free).
+        // Merge nose / ramp chain: no lane-graph chrome unless actively path-editing.
         const mergeJoin = typeof getMergeJunction === 'function' && getMergeJunction(nodeKey);
-        if (mergeJoin && !pathEdit && !(typeof edgeEndDrag !== 'undefined' && edgeEndDrag && edgeEndDrag.nodeKey === nodeKey)) {
+        const rampChain = typeof isMergeRampChainNode === 'function' && isMergeRampChainNode(nodeKey);
+        if ((mergeJoin || rampChain) && !pathEdit && !(typeof edgeEndDrag !== 'undefined' && edgeEndDrag && edgeEndDrag.nodeKey === nodeKey)) {
           return;
         }
 
@@ -5907,8 +5908,9 @@
     function drawJunctionSigns(nodeKey, nodeX, nodeY, directions, edges, laneNodes) {
       const nd = nodes.get(nodeKey);
       if (nd) nd.signs = [];
-      // Merge nose: keep yield/row in data for cars, but no turn / ONE WAY / R.O.W. chrome
-      if (typeof getMergeJunction === 'function' && getMergeJunction(nodeKey)) {
+      // Merge nose / ramp chain: keep yield/row in data for cars, but no chrome
+      if ((typeof getMergeJunction === 'function' && getMergeJunction(nodeKey))
+          || (typeof isMergeRampChainNode === 'function' && isMergeRampChainNode(nodeKey))) {
         if (nd) nd.controlSignHits = [];
         return;
       }
@@ -6925,13 +6927,35 @@
       return { nodeKey, ramp, accel, up, side: ramp.merge.side };
     }
 
-    // Zero stub cutbacks on the three legs meeting at a merge join.
+    // Zero stub cutbacks on up/accel at the merge join. The ramp "nose"
+    // (G→P graph link) is collapsed so it never paints through the thru bed.
+    function collapseMergeNose(seg) {
+      if (!seg || !seg.merge || !seg.merge.nose) return false;
+      const len = Math.hypot(
+        seg.endNode.x - seg.startNode.x,
+        seg.endNode.y - seg.startNode.y
+      ) || 1;
+      const pull = Math.max(0, len * 0.5 - 0.05);
+      setStubInset(seg, 'start', pull);
+      setStubInset(seg, 'end', pull);
+      return true;
+    }
+
+    // Degree-2 nodes that only stitch ramp chords / the G→P nose — no signs
+    // or lane-graph chrome (those arrows read as the ramp diving into the thru bed).
+    function isMergeRampChainNode(nodeKey) {
+      const nd = nodes.get(nodeKey);
+      if (!nd || !nd.segments || nd.segments.length < 2) return false;
+      return nd.segments.every(s => s && s.merge && s.merge.role === 'ramp');
+    }
+
     function applyMergeJoinStubs(nodeKey) {
       const mj = getMergeJunction(nodeKey);
       if (!mj) return;
       const [nx, ny] = nodeKey.split(',').map(Number);
       [mj.ramp, mj.accel, mj.up].forEach(seg => {
         if (!seg) return;
+        if (collapseMergeNose(seg)) return;
         if (seg.startNode.x === nx && seg.startNode.y === ny) {
           setStubInset(seg, 'start', MERGE_JOIN_STUB);
         }
@@ -7413,16 +7437,6 @@
 
       // 5) forced exits at join + taper
       applyMergeJoinStubs(m0Key);
-      // Re-collapse the G→P nose after join stubs (those reset end inset to 0)
-      if (noseSeg) {
-        const noseLen = Math.hypot(
-          noseSeg.endNode.x - noseSeg.startNode.x,
-          noseSeg.endNode.y - noseSeg.startNode.y
-        ) || 1;
-        const pull = Math.max(0, noseLen * 0.5 - 0.05);
-        setStubInset(noseSeg, 'start', pull);
-        setStubInset(noseSeg, 'end', pull);
-      }
       applyMergeJunctionExits(m0Key);
       const m1Key = getNodeKey(lastP.to.x, lastP.to.y);
       applyMergeTaperExits(m1Key, lastP.seg, plan.side);
